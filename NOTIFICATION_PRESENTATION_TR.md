@@ -36,21 +36,21 @@ Araştırma tablomuzda kullanılabilecek ve mevcut kapsamda uygun olmayan özell
 
 Yeni sürümün cihaz testleri henüz yapılmadı. Aşağıdaki sonuç alanlarını ancak gözlemledikten sonra doldurun.
 
-| Test | Beklenen | Sonuç |
-|---|---|---|
-| Başlat | Seçilen dersle devam bildirimi | Bekliyor |
-| Arka plana geç | Sayaç/süre doğru kalır | Bekliyor |
-| Bildirimden Duraklat/Devam et | Bekleme süresi toplama eklenmez | Bekliyor |
-| Bildirime dokun | Kronometre açılır | Bekliyor |
-| Bildirimden Bitir | Bildirim kalkar; toplam korunur | Bekliyor |
-| Uygulamayı yeniden aç | Son toplam veya devam durumu korunur | Bekliyor |
-| İzin reddi | Kronometre çalışır; bildirim gösterilmez, açıklama var | Bekliyor |
-| Kanal kapalı | O kanalda bildirim yok | Bekliyor |
-| Bir dakika hedef / araya mola | Yalnız çalışma süresi hedefe sayılır; tek başarı bildirimi | Bekliyor |
-| Hedeften önce Bitir | Sonradan başarı bildirimi gelmez | Bekliyor |
-| Ödev Tamamlandı | Doğru kayıt işaretlenir | Önceki sürümde gözlemlendi; yeni sürümde tekrarla |
-| Ödev erteleme / zamanlama | Cihaz saatine göre teslim | Bekliyor |
-| Daily Reminder aç/kapat | Açıkken günlük tekrar; kapalıyken alarm yok | Bekliyor |
+| Test                          | Beklenen                                                   | Sonuç                                             |
+| ----------------------------- | ---------------------------------------------------------- | ------------------------------------------------- |
+| Başlat                        | Seçilen dersle devam bildirimi                             | Bekliyor                                          |
+| Arka plana geç                | Sayaç/süre doğru kalır                                     | Bekliyor                                          |
+| Bildirimden Duraklat/Devam et | Bekleme süresi toplama eklenmez                            | Bekliyor                                          |
+| Bildirime dokun               | Kronometre açılır                                          | Bekliyor                                          |
+| Bildirimden Bitir             | Bildirim kalkar; toplam korunur                            | Bekliyor                                          |
+| Uygulamayı yeniden aç         | Son toplam veya devam durumu korunur                       | Bekliyor                                          |
+| İzin reddi                    | Kronometre çalışır; bildirim gösterilmez, açıklama var     | Bekliyor                                          |
+| Kanal kapalı                  | O kanalda bildirim yok                                     | Bekliyor                                          |
+| Bir dakika hedef / araya mola | Yalnız çalışma süresi hedefe sayılır; tek başarı bildirimi | Bekliyor                                          |
+| Hedeften önce Bitir           | Sonradan başarı bildirimi gelmez                           | Bekliyor                                          |
+| Ödev Tamamlandı               | Doğru kayıt işaretlenir                                    | Önceki sürümde gözlemlendi; yeni sürümde tekrarla |
+| Ödev erteleme / zamanlama     | Cihaz saatine göre teslim                                  | Bekliyor                                          |
+| Daily Reminder aç/kapat       | Açıkken günlük tekrar; kapalıyken alarm yok                | Bekliyor                                          |
 
 ## Kod kontrollerinin kapsamı
 

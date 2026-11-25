@@ -69,6 +69,8 @@ Desktop.ini
 
 # Firebase configuration
 google-services.json
+functions/node_modules/
+functions/.env.*
 
 # Test reports and generated files
 **/test-results/

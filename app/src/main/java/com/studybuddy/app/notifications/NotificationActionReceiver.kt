@@ -17,6 +17,7 @@ object TaskNotifications {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
     fun cancel(context: Context, id: Int) {
+        TaskStore.preferences(context).edit().remove("alarm_$id").apply()
         context.getSystemService(AlarmManager::class.java).cancel(alarm(context, id))
         context.getSystemService(AlarmManager::class.java).cancel(PendingIntent.getBroadcast(context, id,
             Intent(context, TaskAlarmReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
@@ -70,9 +71,31 @@ object TaskNotifications {
 
     fun snooze(context: Context, task: StudyTask) {
         // Inexact alarm needs no special access; power-saving modes may delay delivery.
-        context.getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(
-            AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 600_000L, alarm(context, task.id))
+        schedule(context, task.id, System.currentTimeMillis() + 600_000L, false)
         show(context, task, "${task.name}\n10 dakika ertelendi. Güç tasarrufunda hatırlatma gecikebilir.", actions = false)
+    }
+
+    fun schedule(context: Context, id: Int, at: Long, exact: Boolean) {
+        val manager = context.getSystemService(AlarmManager::class.java)
+        val pending = PendingIntent.getBroadcast(context, id,
+            Intent(context, TaskAlarmReceiver::class.java).putExtra("task_id", id),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        manager.cancel(alarm(context, id))
+        if (exact) manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
+        else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
+        TaskStore.preferences(context).edit().putLong("alarm_$id", at).apply()
+    }
+
+    fun restore(context: Context) {
+        val manager = context.getSystemService(AlarmManager::class.java)
+        val prefs = TaskStore.preferences(context)
+        TaskStore.load(context).filterNot { it.done }.forEach { task ->
+            val at = prefs.getLong("alarm_${task.id}", 0)
+            if (at > 0) {
+                try { schedule(context, task.id, at, Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms()) }
+                catch (_: SecurityException) { schedule(context, task.id, at, false) }
+            }
+        }
     }
 }
 

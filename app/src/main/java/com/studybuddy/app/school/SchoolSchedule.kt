@@ -15,11 +15,11 @@ object SchoolSchedule {
     fun prefs(context: Context) = context.getSharedPreferences("school_schedule", Context.MODE_PRIVATE)
     fun load(context: Context): List<SchoolLesson> {
         val a = JSONArray(prefs(context).getString("lessons", "[]"))
-        return List(a.length()) { i -> a.getJSONObject(i).let { SchoolLesson(it.getInt("id"), it.getString("name"), it.getString("teacher"), it.getString("room"), it.getLong("start"), it.getLong("end"), it.optBoolean("started"), it.optBoolean("ended")) } }.sortedBy { it.start }
+        return List(a.length()) { i -> a.getJSONObject(i).let { SchoolLesson(it.getInt("id"), it.getString("name"), it.getString("teacher"), it.getString("room"), it.getLong("start"), it.getLong("end"), it.optBoolean("started"), it.optBoolean("ended"), it.optString("cloudId"), it.optString("owner")) } }.sortedBy { it.start }
     }
     private fun save(context: Context, lessons: List<SchoolLesson>) {
         val a = JSONArray()
-        lessons.forEach { a.put(JSONObject().put("id", it.id).put("name", it.name).put("teacher", it.teacher).put("room", it.room).put("start", it.start).put("end", it.end).put("started", it.started).put("ended", it.ended)) }
+        lessons.forEach { a.put(JSONObject().put("id", it.id).put("name", it.name).put("teacher", it.teacher).put("room", it.room).put("start", it.start).put("end", it.end).put("started", it.started).put("ended", it.ended).put("cloudId", it.cloudId).put("owner", it.owner)) }
         prefs(context).edit().putString("lessons", a.toString()).commit()
     }
     fun exactAllowed(context: Context) = Build.VERSION.SDK_INT < 31 || context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
@@ -37,7 +37,8 @@ object SchoolSchedule {
             alarms.cancel(alarm(context, lesson.id, action))
             if (time > System.currentTimeMillis()) {
                 try { if (exactAllowed(context)) {
-                    if (action == "start") alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, alarm(context, lesson.id, action))
+                    if (lesson.owner.isNotEmpty() && com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid != lesson.owner) return
+        if (action == "start") alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, alarm(context, lesson.id, action))
                     else alarms.setExact(AlarmManager.RTC_WAKEUP, time, alarm(context, lesson.id, action))
                 }
                 else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, alarm(context, lesson.id, action)) }
@@ -53,6 +54,22 @@ object SchoolSchedule {
         save(context, load(context) + lesson); schedule(context, lesson)
         return true
     }
+    fun sync(context: Context, uid: String, teacher: String, incoming: List<SchoolLesson>) {
+        val existing = load(context).filter { it.owner == uid && it.cloudId.substringBefore('/') == teacher }
+        val keys = incoming.map { it.cloudId }.toSet()
+        existing.filter { it.cloudId !in keys }.forEach { delete(context, it.id) }
+        for (lesson in incoming) {
+            val old = existing.find { it.cloudId == lesson.cloudId }
+            if (old != null && old.copy(id = 0, started = false, ended = false) == lesson) continue
+            val id = old?.id ?: prefs(context).getInt("next_id", 1)
+            if (old == null) prefs(context).edit().putInt("next_id", id + 1).apply()
+            val updated = lesson.copy(id = id)
+            save(context, load(context).filterNot { it.id == id } + updated)
+            schedule(context, updated)
+            if (System.currentTimeMillis() in updated.start until updated.end) event(context, id, "start")
+        }
+    }
+
     fun delete(context: Context, id: Int) {
         save(context, load(context).filterNot { it.id == id })
         listOf("start", "end").forEach { context.getSystemService(AlarmManager::class.java).cancel(alarm(context, id, it)) }
@@ -78,6 +95,7 @@ object SchoolSchedule {
         val lessons = load(context)
         val lesson = lessons.firstOrNull { it.id == id } ?: return
         val now = System.currentTimeMillis()
+        if (lesson.owner.isNotEmpty() && com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid != lesson.owner) return
         if (action == "start" && now >= lesson.start && now < lesson.end && !lesson.ended) {
             if (!lesson.started) save(context, lessons.map { if (it.id == id) it.copy(started = true) else it })
             ongoing(context, lesson)

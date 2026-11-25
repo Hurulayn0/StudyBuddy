@@ -1,56 +1,32 @@
-# StudyBuddy — okul bildirim sistemi
+# StudyBuddy
 
-StudyBuddy, PUMA benzeri kendi öğretmen–öğrenci sistemimizdir. Gerçek PUMA bağlantısı veya okul e-postası entegrasyonu yoktur. Projenin ana konusu, ders/ödev/duyuru olaylarının Android bildirimlerine dönüşmesidir.
+StudyBuddy is a Kotlin Android app for teacher announcements, student tasks, study sessions and reminders.
 
-**FCM Android bağlantısı kuruldu ve Firebase Console üzerinden emülatöre gerçek push mesajı alımı doğrulandı. Öğretmen panelinden cihazlar arası gönderim ve ortak veri senkronizasyonu henüz eklenmedi.** Öğretmen paneli gerçek bir yetkilendirme sistemi değildir; şu anda aynı uygulama içindeki arayüzdür.
+## Setup
 
-## Çalışan özellikler
+Open this directory in Android Studio. Use the bundled JDK, the checked-in Gradle wrapper, Android SDK 36 and an Android 8.0 or later device. Obtain the Android client configuration for package `com.studybuddy.app` in Firebase project `studybuddy-78253` and place it at `app/google-services.json`.
 
-- Öğretmen panelinden ders, öğretmen, derslik, başlangıç ve bitiş zamanı kaydı.
-- Başlangıçta ongoing ders bildirimi; bitişte kaldırma ve ayrı ders sonu bildirimi.
-- Bildirimden ilgili dersin açılması; ders silinince alarm/bildirim iptali.
-- Ödev seçimi, anlık/zamanlanmış hatırlatma, Tamamlandı ve 10 dk ertele.
-- Birden fazla gerçek ödev için grup ve InboxStyle özet; BigTextStyle ayrıntı.
-- Daily Reminder: günlük saat seçimi, aç/kapat, günlük yeniden kurma.
-- Ek özellik olarak ders çalışma kronometresi, hedef bildirimi ve StudySessionService.
-- Bildirim kanalları, PendingIntent ve Android 13+ bildirim izni.
+Enable Email/Password under Firebase Authentication. Create separate test accounts in the console. In Firestore create `users/{uid}` with string role `teacher` or `student`. For each assignment, create `users/{teacherUid}/students/{studentUid}` and the matching `users/{studentUid}/teachers/{teacherUid}` document. Remove both documents when unassigning a student. Keep credentials outside the repository.
 
-Ana okul dersi akışı ile ek çalışma kronometresi birbirinden ayrıdır. SchoolSchedule ders saatlerini alarmla işler; StudySessionService yalnız kullanıcı tarafından başlatılan çalışma oturumunundur.
-
-## Başlatma
-
-1. Repoyu Android Studio ile aç; Gradle Sync tamamlanmalı.
-2. Android SDK yolunu kendi bilgisayarında local.properties üzerinden ayarla. Bu dosya Git'e alınmaz.
-3. JDK olarak Android Studio'nun uygun gömülü JDK'sını kullan; proje AGP 9.0.1, Gradle 9.1.0, compile/target SDK 36 ve minSdk 26 kullanır.
-4. Emülatörü aç, uygulamayı Run ile yükle. Android 13+ bildirim izni ver.
-5. Admin → Ders ekle ve yönet: cihaz saatinden 2 dakika sonrasına başlangıç, 4 dakika sonrasına bitiş gir. Alarm erişimini açıp kaydet.
-6. Notifications → Derslerim: ders kaydını gör; panelde başlangıç ve bitiş bildirimlerini takip et.
-
-Firebase projesi studybuddy-78253; Android paketi com.studybuddy.app. Firebase için app/google-services.json dosyasını ekipten edinip ekle. Dosya yokken yerel özellikler çalışır, FCM bağlantısı kurulmaz. .gitignore içindeki google-services.json ve hizmet hesabı anahtarı kuralları korunmalı; Admin SDK özel anahtarları Android uygulamasına konmamalı.
-
-## Kontroller
-
-Windows PowerShell, proje kökünde:
+## Build and test
 
 ```powershell
-.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+.\gradlew.bat assembleDebug testDebugUnitTest lintDebug
+.\gradlew.bat installDebug connectedDebugAndroidTest
+npm.cmd ci --prefix functions
+firebase.cmd emulators:exec --only firestore --project demo-studybuddy "node tests/announcement-emulator-test.cjs"
 ```
 
-Son çalıştırmada bu kontroller geçti. Cihazdaki tüm senaryoların geçtiği anlamına gelmez. 13 Kasım 2026 kullanıcı emülatör görüntülerinde Mobil Programlama 13.08 başlangıç/devam ve 13.10 bitiş bildirimi doğrulandı.
+The local Firestore test substitutes FCM. Device tests need an authorized device. For an actual delivery test enable notifications on the student device, save a teacher draft, open Notifications and send it. Inspect the student inbox, notification panel and teacher result separately.
 
-Bilgisayar belleği sınırlıysa derlemeden sonra ` .\gradlew.bat --stop ` ile Gradle daemon kapatılabilir. Emülatörde LOW_MEMORY kaynaklı kapanma görüldü; proje kod çökmesi olarak sınıflandırılmadı. Wipe Data kayıtları siler; sıradan yeniden başlatmada gerekli değildir.
+## Firebase deployment
 
-## Devir ve araştırma
+Review firestore.rules against the live rules before publishing. Enable FCM HTTP v1. The function runtime identity needs Firestore document access and FCM send permission. Deploying Functions requires Blaze and project-owner approval. After approval, run `firebase.cmd deploy --only "firestore:rules,functions:deliverAnnouncement" --project studybuddy-78253` from this directory. Choose the appropriate Firestore region. No service account key belongs in the APK.
 
-- [Ekibe devir notu ve Firebase yol haritası](HANDOFF_TR.md)
-- [Okul ders akışı ve testleri](SCHOOL_LESSON_FLOW_TR.md)
-- [Bildirim araştırması](NOTIFICATION_RESEARCH_TR.md)
-- [Sunum ve kontrol listesi](NOTIFICATION_PRESENTATION_TR.md)
-- [Kronometre/hatırlatma ayrıntıları](NOTIFICATION_DEMO.md)
+## Presentation
 
-Çelişen eski notlar varsa okul sisteminin kapsamı için bu README, HANDOFF_TR.md ve SCHOOL_LESSON_FLOW_TR.md esas alınmalıdır.
+Under student Notifications, open Presentation demos for Basic, Big picture, Direct reply, Custom layout, Progress, Media style and Call style. Expand the notification in the system shade. Call style requires Android 12+ and Android may reject posting without an eligible call session. Media and call demos illustrate Android layouts without placing a call or playing audio. Reply posts a local confirmation. Use assignment reminders for grouped notifications, InboxStyle, completion and snooze. Start a study session for the ongoing foreground service notification. Use a teacher announcement for the actual FCM scenario.
 
-Firebase kurulum ve canlı test notları: [FIREBASE_SETUP_TR.md](FIREBASE_SETUP_TR.md). 13 Kasım 2026 testinde FCM tokenı alındı; Console test mesajı uygulamanın gelen duyuru kaydına yazıldı ve öğretmen duyuruları kanalında Android bildirimi oluştu.
+## Limits
 
-
-Ekibe devam için ilk okunacak belge [HANDOFF_TR.md](HANDOFF_TR.md); gönderilecek kısa mesaj [TEAM_MESSAGE_TR.md](TEAM_MESSAGE_TR.md).
+FCM acceptance is recorded independently of handset display. Sound and heads-up presentation depend on device settings. Inexact alarms may be delayed. New school lessons are stored under the teacher in Firestore and synchronized to assigned students for local alarms. Legacy school lessons and personal tasks remain on the device. Check the delivery report before claiming end-to-end functionality.

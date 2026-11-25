@@ -1,0 +1,71 @@
+package com.studybuddy.app.notifications
+
+import androidx.compose.runtime.*
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
+import java.util.Date
+
+internal enum class AnnouncementType(val wireValue: String, val label: String) {
+    GENERAL("general", "General announcement"),
+    ASSIGNMENT("assignment", "Assignment"),
+    EXAM("exam", "Exam");
+
+    companion object {
+        fun fromFirestore(value: String?) = entries.firstOrNull { it.wireValue == value } ?: GENERAL
+    }
+}
+
+internal data class Announcement(
+    val id: String,
+    val title: String,
+    val body: String,
+    val status: String,
+    val read: Boolean,
+    val retryable: Boolean,
+    val type: AnnouncementType,
+    val submittedAt: Date?,
+    val completedAt: Date?,
+    val pushSentAt: Date?,
+    val recipientCount: Long,
+    val recipientsWithPush: Long?,
+    val pushAccepted: Long,
+    val pushUnconfirmed: Long,
+)
+
+internal fun userDocument(uid: String) = FirebaseFirestore.getInstance().collection("users").document(uid)
+
+@Composable
+internal fun rememberAnnouncements(uid: String, teacher: Boolean = false): Pair<List<Announcement>, String?> {
+    var items by remember(uid, teacher) { mutableStateOf(emptyList<Announcement>()) }
+    var error by remember(uid, teacher) { mutableStateOf<String?>(null) }
+    DisposableEffect(uid, teacher) {
+        val listener = userDocument(uid).collection(if (teacher) "announcements" else "inbox")
+            .orderBy(if (teacher) "createdAt" else "sentAt", Query.Direction.DESCENDING)
+            .addSnapshotListener { snapshot, failure ->
+                items = snapshot?.documents?.mapNotNull { it.toAnnouncement() }.orEmpty()
+                error = if (failure != null) "Couldn't load announcements." else null
+            }
+        onDispose { listener.remove() }
+    }
+    return items to error
+}
+
+private fun DocumentSnapshot.toAnnouncement(): Announcement? {
+    return Announcement(
+        id = id,
+        title = getString("title") ?: return null,
+        body = getString("body") ?: return null,
+        status = getString("status").orEmpty(),
+        read = getBoolean("read") ?: false,
+        retryable = getBoolean("retryable") ?: false,
+        type = AnnouncementType.fromFirestore(getString("type")),
+        submittedAt = getDate("sentAt"),
+        completedAt = getDate("completedAt"),
+        pushSentAt = getDate("pushSentAt"),
+        recipientCount = getLong("recipientCount") ?: 0,
+        recipientsWithPush = getLong("recipientsWithPush"),
+        pushAccepted = getLong("pushAccepted") ?: 0,
+        pushUnconfirmed = getLong("pushUnconfirmed") ?: 0,
+    )
+}

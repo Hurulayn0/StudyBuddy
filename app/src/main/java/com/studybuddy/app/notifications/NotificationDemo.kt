@@ -39,10 +39,10 @@ object DemoNotifications {
         manager(context).deleteNotificationChannel("demo_homework")
         listOf(7100, 7200, 7201, 7202, 7299, 7300, 7301).forEach { manager(context).cancel(it) }
         manager(context).createNotificationChannels(listOf(
-            NotificationChannel(LESSON, "Çalışma süresi", NotificationManager.IMPORTANCE_HIGH),
+            NotificationChannel(LESSON, "Study timer", NotificationManager.IMPORTANCE_HIGH),
             NotificationChannel("daily_reminder", "Daily Reminder", NotificationManager.IMPORTANCE_HIGH),
-            NotificationChannel("studybuddy_reminders", "Ödev hatırlatmaları", NotificationManager.IMPORTANCE_HIGH),
-            NotificationChannel("study_goals", "Çalışma hedefleri", NotificationManager.IMPORTANCE_HIGH)
+            NotificationChannel("studybuddy_reminders", "Assignment reminders", NotificationManager.IMPORTANCE_HIGH),
+            NotificationChannel("study_goals", "Study goals", NotificationManager.IMPORTANCE_HIGH)
         ))
     }
 
@@ -84,28 +84,28 @@ fun NotificationDemoCard(tasks: List<com.studybuddy.app.StudyTask>, onAddTask: (
     fun permissionStatus(): String {
         DemoNotifications.channels(context)
         val alarms = context.getSystemService(AlarmManager::class.java)
-        return "Ders bildirimleri: ${if (DemoNotifications.enabled(context, LESSON)) "açık" else "kapalı"}\nÖdev bildirimleri: ${if (DemoNotifications.enabled(context, "studybuddy_reminders")) "açık" else "kapalı"}\nKesin alarm erişimi: ${if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) "açık" else "kapalı"}"
+        return "Lesson notifications: ${if (DemoNotifications.enabled(context, LESSON)) "on" else "off"}\nAssignment notifications: ${if (DemoNotifications.enabled(context, "studybuddy_reminders")) "on" else "off"}\nExact alarm access: ${if (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()) "on" else "off"}"
     }
 
     fun sendReminder(all: Boolean = false) {
         if (!DemoNotifications.enabled(context, "studybuddy_reminders")) {
-            status = "Ödev bildirimleri kapalı. Ayarlardan izin ver."
+            status = "Enable assignment notifications in Settings."
             return
         }
         if (all) {
             val count = activeTasks.count { TaskNotifications.show(context, it) }
-            status = if (count > 0) "$count ödev için hatırlatma gönderildi." else "Bildirim gönderilemedi. İzinleri kontrol et."
+            status = if (count > 0) "Sent $count assignment reminders." else "Couldn't send notifications. Check your permissions."
             return
         }
         val task = selectedTask ?: return
-        status = if (TaskNotifications.show(context, task)) "Hatırlatma gönderildi." else "Bildirim gösterilemedi. Bildirim ayarlarını kontrol et."
+        status = if (TaskNotifications.show(context, task)) "Reminder sent." else "Couldn't show the notification. Check your notification settings."
     }
 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val action = pending
         pending = null
         if (granted && action != null) sendReminder(action == "all")
-        else status = "Bildirim izni verilmedi. Bildirim ayarlarından açabilirsiniz."
+        else status = "Notification permission was denied. You can enable it in Settings."
     }
     DisposableEffect(owner, settingsExpanded) {
         val observer = LifecycleEventObserver { _, event ->
@@ -124,44 +124,49 @@ fun NotificationDemoCard(tasks: List<com.studybuddy.app.StudyTask>, onAddTask: (
     }
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         DailyReminderCard()
+        var demosOpen by remember { mutableStateOf(false) }
+        OutlinedButton(onClick = { demosOpen = !demosOpen }) { Text("Presentation demos") }
+        if (demosOpen) PresentationDemo.styles.forEach { style ->
+            TextButton(onClick = { status = PresentationDemo.show(context, style) }) { Text(style) }
+        }
         Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFBFF))) {
             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Ödev hatırlatması", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ink)
+                    Text("Assignment reminder", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ink)
                     Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFFFFE7EE)) {
                         Text("$pendingCount bekleyen", Modifier.padding(horizontal = 10.dp, vertical = 6.dp), fontSize = 11.sp, color = purple)
                     }
                 }
                 Box {
                     OutlinedButton(onClick = { taskMenu = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
-                        Text(taskTitle ?: "Bekleyen ödev yok", modifier = Modifier.weight(1f), color = ink)
+                        Text(taskTitle ?: "No pending assignments", modifier = Modifier.weight(1f), color = ink)
                         Text("⌄", color = purple)
                     }
                     DropdownMenu(expanded = taskMenu, onDismissRequest = { taskMenu = false }) {
                         activeTasks.forEach { task ->
                             DropdownMenuItem(text = { Column { Text(task.name); Text(task.course, fontSize = 12.sp) } }, onClick = { selectedTaskId = task.id; taskMenu = false })
                         }
-                        DropdownMenuItem(text = { Text("+ Ödev ekle") }, onClick = { taskMenu = false; onAddTask() })
+                        DropdownMenuItem(text = { Text("+ Add assignment") }, onClick = { taskMenu = false; onAddTask() })
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = { launchDemo("homework") }, enabled = taskTitle != null, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = purple)) { Text("Bildirim gönder") }
+                    Button(onClick = { launchDemo("homework") }, enabled = taskTitle != null, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = purple)) { Text("Send notification") }
                     OutlinedButton(onClick = { onPlanReminder(selectedTask?.id) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp)) { Text("Zamanla", color = purple) }
                 }
             }
         }
         if (pendingCount > 1) TextButton(onClick = { launchDemo("all") }, modifier = Modifier.fillMaxWidth()) {
-            Text("Tüm ödevleri hatırlat ($pendingCount)", color = purple)
+            Text("Remind me about all assignments ($pendingCount)", color = purple)
         }
         Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFE9DFFF))) {
             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Çalışma süresi", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = ink)
+                    Text("Study timer", fontSize = 21.sp, fontWeight = FontWeight.Bold, color = ink)
                     Text("◷", fontSize = 34.sp, color = purple)
                 }
-                Text(if (lessonActive) "Çalışmana kaldığın yerden devam et." else "Dersini seç, süreyi başlat.", color = purple, fontSize = 14.sp)
+                Text(if (lessonActive) "Resume your study session." else "Choose a lesson and start the timer.", color = purple, fontSize = 14.sp)
                 Button(onClick = { context.startActivity(Intent(context, com.studybuddy.app.LessonActivity::class.java)) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(16.dp), colors = ButtonDefaults.buttonColors(containerColor = purple)) {
-                    Text(if (lessonActive) "Kronometreye dön" else "Kronometreyi aç")
+                    Text(if (lessonActive) "Back to the timer" else "Open timer")
                 }
             }
         }
@@ -177,19 +182,19 @@ fun NotificationDemoCard(tasks: List<com.studybuddy.app.StudyTask>, onAddTask: (
             settingsExpanded = !settingsExpanded
             if (settingsExpanded) status = permissionStatus()
         }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
-            Text(if (settingsExpanded) "İzinler ve ayarlar  −" else "İzinler ve ayarlar  +", color = purple)
+            Text(if (settingsExpanded) "Permissions and settings  −" else "Permissions and settings  +", color = purple)
         }
         if (settingsExpanded) {
             Card(shape = RoundedCornerShape(18.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFBFF))) {
                 Column(Modifier.fillMaxWidth().padding(10.dp)) {
-                    TextButton(onClick = { status = permissionStatus() }) { Text("İzinleri kontrol et", color = purple) }
+                    TextButton(onClick = { status = permissionStatus() }) { Text("Check permissions", color = purple) }
                     TextButton(onClick = {
                         context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
-                    }) { Text("Bildirim ayarları  →", color = purple) }
+                    }) { Text("Notification settings  →", color = purple) }
                     if (Build.VERSION.SDK_INT >= 31) {
                         TextButton(onClick = {
                             context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))
-                        }) { Text("Alarm erişimi  →", color = purple) }
+                        }) { Text("Alarm access  →", color = purple) }
                     }
                 }
             }

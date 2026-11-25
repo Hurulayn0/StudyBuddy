@@ -1,0 +1,77 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function owns(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+    function hasRole(uid, role) {
+      return owns(uid) &&
+        get(/databases/$(database)/documents/users/$(uid)).data.role == role;
+    }
+
+    match /users/{uid} {
+      allow get: if owns(uid);
+      allow list, write: if false;
+
+      match /students/{studentUid} {
+        allow read: if hasRole(uid, 'teacher');
+      }
+      match /teachers/{teacherUid} {
+        allow read: if hasRole(uid, 'student');
+      }
+      match /lessons/{lessonId} {
+        allow read: if hasRole(uid, 'teacher') || (request.auth != null &&
+          hasRole(request.auth.uid, 'student') &&
+          exists(/databases/$(database)/documents/users/$(uid)/students/$(request.auth.uid)));
+        allow delete: if hasRole(uid, 'teacher');
+        allow create, update: if hasRole(uid, 'teacher') &&
+          request.resource.data.keys().hasOnly(['name','teacher','room','start','end']) &&
+          request.resource.data.name is string && request.resource.data.name.size() > 0 &&
+          request.resource.data.teacher is string && request.resource.data.room is string &&
+          request.resource.data.start is int && request.resource.data.end is int &&
+          request.resource.data.end > request.resource.data.start;
+      }
+
+      match /devices/{deviceId} {
+        allow delete: if owns(uid);
+        allow create, update: if (hasRole(uid, 'student') || hasRole(uid, 'teacher'))
+          && request.resource.data.keys().hasOnly(['token', 'updatedAt'])
+          && request.resource.data.token is string
+          && request.resource.data.token.size() > 0
+          && request.resource.data.token.size() <= 4096
+          && request.resource.data.updatedAt == request.time;
+      }
+
+      match /announcements/{id} {
+        allow read: if hasRole(uid, 'teacher');
+        allow create: if hasRole(uid, 'teacher')
+          && id.matches('[A-Za-z0-9]{20}')
+          && request.resource.data.keys().hasOnly(['title', 'body', 'type', 'status', 'createdAt', 'targets'])
+          && (!('targets' in request.resource.data) || (request.resource.data.targets is list &&
+            request.resource.data.targets.size() > 0 && request.resource.data.targets.size() <= 200))
+          && request.resource.data.get('type', 'general') in ['general', 'assignment', 'exam']
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0
+          && request.resource.data.title.size() <= 120
+          && request.resource.data.body is string
+          && request.resource.data.body.size() > 0
+          && request.resource.data.body.size() <= 2000
+          && request.resource.data.status == 'draft'
+          && request.resource.data.createdAt == request.time;
+        allow update: if hasRole(uid, 'teacher')
+          && (resource.data.status == 'draft' || (resource.data.status in ['rejected', 'delivered'] &&
+            resource.data.get('retryable', false) == true))
+          && request.resource.data.status == 'queued'
+          && request.resource.data.sentAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'sentAt']);
+      }
+
+      match /inbox/{id} {
+        allow read: if hasRole(uid, 'student');
+        allow update: if hasRole(uid, 'student') &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']) &&
+          request.resource.data.read is bool;
+      }
+    }
+  }
+}
