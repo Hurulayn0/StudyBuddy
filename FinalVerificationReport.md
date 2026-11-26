@@ -1,4 +1,134 @@
-# StudyBuddy – ücretsiz sürümün son durumu
+# StudyBuddy – canlı FCM test hazırlığı
+
+27 Kasım 2026 · `studybuddy-78253`
+
+Bu rapordaki yeni doğrulama ekran görüntüleri ve ham test çıktıları yereldir. GitHub kopyasında doğrulama sonuçları özetlenir.
+
+Gerçek uçtan uca teslimat **NOT RUN**. Bu hazırlıkta canlı yazma, dağıtım, kuyruk çalıştırma, öğrenciye mesaj gönderme, GitHub push veya plan değişikliği yapılmadı.
+
+**PASS** · 7 Firestore Emulator test grubu geçti. Öğretmenin kendi dizinini okuyabildiği doğrulandı. Diğer öğretmen, öğrenci ve oturumsuz istemci erişimleri, genel kullanıcı listeleme ve istemciden dizin yazımı reddedildi. Yetkisiz hedefler, kuyruk, zamanlama ve tekrar engelleme de test edildi. FCM emülatörde taklit edildi. Standart masaüstü başlatıcısının canlı Firestore `-CheckOnly` kontrolü geçti.
+
+## Yayımlama önizlemesi
+
+| Bileşen | Uygulanacak fark |
+| --- | --- |
+| Öğretmen profili | Mevcut öğretmen belgesine yalnız `studentDirectory.{studentUid}` eklenir. Bir karşılıklı öğretmen–öğrenci eşleşmesi ve iki ders üyeliği bu kayda uyuyor. İki üyelik belgesi, dersler ve roller değişmez. Öğrencinin Auth görünen adı boş olduğu için önizlemede `Student` etiketi kullanıldı. |
+| `firestore.rules` | Öğretmen seçicisi kendi profilindeki yönetici kontrollü dizini okur. Kullanıcı koleksiyonu listelenemez ve istemciler dizini yazamaz. Başka öğretmenin profiline ve eşleşme koleksiyonuna erişim kapalı kalır. Alıcılar dizin ve varsa ders/ödev üyeliğiyle sınırlandırılır. `queued` ve `scheduled` oluşturma için öğretmen rolü, hedef ve zaman damgası doğrulanır. |
+| `firestore.indexes.json` | `announcements` için `COLLECTION` kapsamlı `status ASC`, `scheduledFor ASC` bileşik indeksi eklenir. Mevcut `coursework` indeksi korunur. |
+
+Uygulama seçicisi ile eski `users/{teacherUid}/students` eşleşme koleksiyonu ayrı kaynaklardır. Eski koleksiyon öğretmenin kendi eşleşmelerini listelemesine izin verir. Üyelik iptalinde dizin, iki yönlü eşleşme ve ders üyelikleri birlikte temizlenmelidir. Gönderici teslimattan önce geçerli öğrenci rolü ve üyeliği tekrar doğrular.
+
+Gerçek belge yolu ve önerilen tek alan değişikliği, Git tarafından yok sayılan `verification/private/student-directory-preview.json` dosyasında bulunuyor. Dosya yalnız önizlemedir. Uygulama öncesinde belge güncelleme zamanı ve üyelikler tekrar karşılaştırılmalıdır. Kişisel veriler test kanıtına taşınmamalıdır.
+
+## Onaydan sonraki sıra
+
+1. Firestore zamanlama indeksini yayımla ve konsolda `READY` olmasını bekle.
+2. Onaylanan dizin kaydını öğretmen profiline ekle. Eski kurallar kapsamında da profil sadece kendi kullanıcısı tarafından okunabilir.
+3. Firestore kurallarını yayımla. Öğretmen hesabında `Select Students` listesini kontrol et.
+4. Bekleyen canlı kayıtları incele. Test öğretmeni ve seçilen fiziksel cihaz sahibiyle test zamanını belirle. Fiziksel cihazda üretim Firebase yapılandırmalı APK, doğru öğrenci oturumu, ağ bağlantısı ve Android bildirim izni açık olmalı. Teacher announcements kanalı kullanılabilir olmalı.
+5. Göndericiyi tek bir pencerede başlat. Varsayılan tarama süresi 60 saniyedir. Pencere açık ve bilgisayar çevrimiçi kalmalı.
+
+```powershell
+git diff HEAD -- firestore.rules firestore.indexes.json
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Start-FreeSender.ps1 -CheckOnly
+
+# Yalnızca dağıtım ve canlı test onayından sonra
+firebase deploy --only firestore:indexes --project studybuddy-78253
+firebase deploy --only firestore:rules --project studybuddy-78253
+.\Start-FreeSender.cmd
+```
+
+## Fiziksel cihazda kabul testi
+
+Öğretmen **Selected Students** üzerinden yalnız onaylı test öğrencisini seçer ve alıcı sayısının **1** olduğunu kontrol eder. Her denemeye benzersiz bir test başlığı verilir. **Send Now** önce uygulama ön plandayken, sonra arka planda ve normal kapatılmışken ayrı denemelerde çalıştırılır. Android ayarlarındaki **Force stop** normal kapatma senaryosundan ayrı tutulur. **Schedule** denemesi birkaç dakika ileriye kurulur. Hedef saatten önce üç yüzeyde de yeni olay beklenmez.
+
+| Yüzey | PASS ölçütü | Bu oturum |
+| --- | --- | --- |
+| Android sistem bildirimi | Bildirim panelinde o denemeye ait tek yeni StudyBuddy bildirimi görülür. Dokununca doğru duyuru açılır. Planlanan ve gözlenen saat kaydedilir. | NOT RUN |
+| Uygulama içi Notifications | Test başlığı öğrenci gelen kutusunda bir kez görünür. Başlık ve bağlantılı içerik öğretmenin oluşturduğu kayıtla eşleşir. | NOT RUN |
+| Öğretmen Notification History | Aynı başlık önce kuyruğa alınır, sonra `Sent · FCM accepted` olur. Kayıt tek alıcı ve FCM kabulü gösterir. `Partial` veya `Failed` ayrı kaydedilir. | NOT RUN |
+
+Her koşuda üç sonuç ayrı işaretlenir. FCM kabulü öğretmen görünümünü, fiziksel cihaz gözlemi Android teslimatını doğrular. Test raporuna erişim tokenı, cihaz kayıt anahtarı, parola veya öğrenci e-postası eklenmez.
+
+## Önceki canlı gönderici erişim kontrolü
+
+27 Kasım 2026 · Firebase projesi `studybuddy-78253`
+
+**Masaüstü göndericisinin Firestore erişimi düzeltildi.** Eski `--check` çağrısı `functions/local-sender.js` içinde `projects/studybuddy-78253/databases/(default)/documents/users` koleksiyonuna Admin SDK ile `RunQuery` gönderirken gRPC 7 döndürüyordu. Normal çalışma da öğretmenleri bu koleksiyonda sorgular. Gönderici Firebase CLI'nin varsayılan Google kullanıcısıyla kimlik doğruluyordu. Aynı oturumun REST sorgusu ve IAM kontrolü geçti.
+
+Eski kod Firestore'a uygulamanın Google Auth istemcisini veriyordu. Bu istemci OAuth başlığını bir `Headers` nesnesinde döndürüyordu. Kurulu gRPC sürümü ise başlıkları `Object.keys` ile okuyordu. Sentetik başlık testinde eski istemcinin Authorization alanı bu yöntemle görünmedi. Firestore artık bellekteki CLI kimlik bilgisinden kendi uyumlu istemcisini oluşturuyor. Başlatıcı destekleyen Node sürümlerinde Windows sertifika deposunu kullanıyor. Güncellenen standart başlatıcının salt okunur `-CheckOnly` koşusu geçti.
+
+Canlı kuralların içeriği `HEAD` ile eşleşti. Çalışma ağacındaki kurallar öğrenci dizini, alıcı kapsamı ve zamanlama için daha yeni. Admin SDK sorgusunu IAM yönetiyor. Android uygulamasının yetkilerini Firestore Security Rules yönetiyor. Bu düzeltme dosyadaki veya canlıdaki erişim kurallarını değiştirmedi.
+
+Canlı envanterde 1 öğretmen, 1 öğrenci ve iki yönü de mevcut 1 eşleşme bulundu. Öğretmene özel dizin henüz yok. Derslerdeki 2 üyelik kaydı mevcut eşleşmeye uyuyor. 1 öğrenci cihaz kaydı var. Kontrol anında `queued` ve `scheduled` kayıt sayısı sıfırdı. Coursework indeksi hazır. `announcements` zamanlama indeksi canlıda yok.
+
+| Kontrol | Sonuç |
+| --- | --- |
+| Standart başlatıcı ve canlı Firestore `RunQuery` | PASS |
+| Canlı IAM kontrolü, Firestore okuma/yazma ve `cloudmessaging.messages.create` | PASS |
+| FCM HTTP v1 `validate_only` ve kayıtlı cihaz için Admin SDK dry-run | PASS. Cihaza mesaj gönderilmedi. |
+| Firebase CLI üzerinden yalıtılmış Firestore Emulator paketi | PASS. Yetkilendirme, cihaz kaydı temizliği, kuyruk, zamanlama ve tekilleştirme. FCM taklit edildi. İlk doğrudan JAR çalıştırması bir yetki testi için HTTP 500 döndürdü. CLI koşusu başarılı oldu. |
+| Spark faturalandırma kontrolü | PASS. `billingEnabled=false`. |
+| Gerçek canlı FCM teslimatı | NOT RUN |
+
+**Canlı Android teslimatı NOT RUN.** Onay sonrası mevcut eşleşmeden öğretmenin `studentDirectory` alanını doldurmak ve yeni Firestore kurallarıyla indeksi yayımlamak gerekiyor. Güncel göndericiyi başlatıp ayrılmış bir test cihazında gerçek teslimat doğrulanmalı. Bu oturumda canlı dağıtım, IAM değişikliği, ücretli plana geçiş veya GitHub push yapılmadı.
+
+Kontrol komutu `powershell -NoProfile -ExecutionPolicy Bypass -File .\Start-FreeSender.ps1 -CheckOnly`.
+
+## Önceki öğretmen bildirimi ve ders yönetimi doğrulaması
+
+26–27 Kasım 2026 · Başlangıç commit'i `b49b234` · Firebase projesi `studybuddy-78253`
+
+**Teslime hazır değil.** Güncellenen akışın canlı Firebase kuralları ve yeni zamanlama indeksi için onay gerekiyor. Masaüstü göndericisinin mevcut oturumla yaptığı canlı Firestore okuma kontrolü `7 PERMISSION_DENIED: Missing or insufficient permissions` döndürdü. Süreç kontrolünde etkin bir `local-sender.js` bulunmadı. Canlı kuyruktaki tek tek kayıtlar bu erişimle incelenemedi. Bu oturumda canlı dağıtım, plan değişikliği veya GitHub push yapılmadı.
+
+## Kök neden ve uygulanan değişiklikler
+
+- Lesson Management, Assignment ve Exam kayıtlarını yalnız `coursework` koleksiyonuna yazıyordu. Bu yol gönderim kuyruğu oluşturmadığı için masaüstü göndericisinin işleyeceği kayıt yoktu. Yeni dersteki coursework ve duyuru Firestore'a aynı kimlikle, atomik bir batch içinde yazılıyor. Teacher Home ve Lesson Management, duyuruları mevcut `announcements` kuyruğuna yazıyor.
+- Android'deki inbox kaydı ve FCM ayrı sonuçlardır. `Pending` kuyrukta beklemeyi, `Partial` eksik push kapsamını, `Sent` FCM kabulünü gösterir. Firebase Emulator Suite, inbox yazımını ve gönderim kararını doğrular. Canlı FCM kapsamı cihazda ayrıca doğrulanır.
+- Ders kartlarında Lesson Information, Assigned Students, Assignments, Exams, Announcements ve Notification History var. Yeni kayıtların ders kimliği gönderim geçmişinde saklanır. Coursework düzeltildiğinde veya silindiğinde geçmiş gönderimin ve öğrenci inbox kaydının içeriği korunur. Eski bağlantılar mevcut coursework üzerinden çözülür. Silinmiş eski coursework'e bağlı kayıtlar Teacher Home geçmişinde kalır.
+- Select Students, yöneticinin yetkilendirdiği öğretmene özel dizini kullanır. Ad/e-posta araması, onay kutuları, Select All ve Deselect All desteklenir. Alıcı seçimi bağlantılı ders ve coursework üyeliğine göre daralır. Firestore kuralları açıkça seçilen alıcıları doğrular, gönderici teslimden önce rol ve üyeliği tekrar kontrol eder.
+- Android bildirim izni kapatıldığında öğrenci inbox ekranında açıklama görünür. Duyuru hatırlatmalarında Snooze 10 min eylemi aynı AlarmManager kaydını yeniden planlar.
+- Send Now kaydı doğrudan kuyruğa alır. Schedule seçilen tarihi bir zaman damgası olarak saklar. Mevcut Spark masaüstü göndericisi zamanı gelen kayıtları kuyruğa taşır. Gönderici çevrimdışıyken işlemler bekler. Kişisel hatırlatmalar Android AlarmManager ile çalışır.
+
+## Doğrulama
+
+| Test | Sonuç | Kanıt |
+| --- | --- | --- |
+| Firestore rol, dizin gizliliği, ders üyeliği ve alıcı kapsamı | PASS | Yerel Firebase Emulator |
+| Send Now, atomik Assignment kaydı, silme sonrası geçmiş | PASS | Firebase Emulator, FCM taklidi |
+| Schedule, erken çalıştırmama ve zamanı gelince tek işlem | PASS | Firebase Emulator, FCM taklidi. 30 saniyelik ayrı koşuda hedef 20:57:06.851 UTC, işlem tamamlanması 20:57:09.849 UTC, fark +2.998 sn. Testte 3.5 saniyede bir tarandı. |
+| Tekrar tarama, aktif kilidi atlama ve süresi dolan kilidi kurtarma | PASS | Firebase Emulator, FCM taklidi |
+| `assembleDebug`, `testDebugUnitTest`, `lintDebug`, `assembleDebugAndroidTest` | PASS | Firebase Emulator yapılandırmasıyla 10 JVM testi, 0 lint hatası, 61 lint uyarısı |
+| `installDebug` | PASS | Android 16 / API 36 emülatörü |
+| Android öğretmen-öğrenci akışı | PASS | Öğretmen ve öğrenci oturumu, e-posta arama, tekli/çoklu seçim, Select All/Deselect All, Assignment/Exam kaydı ve ders geçmişi, Teacher Home ve Lesson Management üzerinden General duyuru, öğrenci inbox, ders bağlantısı ve kişisel hatırlatmayı oluşturma/iptal |
+| Android ders oluşturma, düzenleme, silme ve öğrenci çıkarma/yeniden atama | PASS | Oluşturulan ders kimliğiyle doğrulandı. Önceki test denemeleri, yüklenmekte olan kontrole veya listedeki ilk derse tıklıyordu. Son test doğru dersi seçti ve mevcut dersin korunduğunu doğruladı. |
+| Bir dakikalık görev hatırlatması ve tek sistem bildirimi | PASS | Emülatör UTC ile plan 27 Kasım 07:56:57.139, gerçekleşme 07:56:57.205, fark +66 ms |
+| 10 dakika görev erteleme ve ikinci tetikleme | PASS | Emülatör UTC ile plan 27 Kasım 08:07:04.986, gerçekleşme 08:07:05.059, fark +73 ms, tek etkin kayıt. Panelde görünürlük bu testte doğrulanmadı. |
+| Duyuru hatırlatmasını düzenleme, Android tetiklemesi, Snooze ve iptal | PASS | Plan 27 Kasım 08:09:04.102 emülatör UTC, gerçekleşme 08:09:04.145, fark +43 ms. Ertelemenin 10 dakikaya ayarlandığı görüldü, ardından iptal edildi. |
+| Canlı masaüstü gönderici bağlantısı | FAIL | Firestore okuması `PERMISSION_DENIED` döndürdü |
+| Güncel öğretmen akışından gerçek FCM ve Android sistem bildirimi, uygulama ön planda/arka planda/süreç kapalı | BLOCKED | Canlı kurallar/indeks ve gönderici erişimi bekleniyor. Önceki canlı taşıma testi tarihsel kanıttır. |
+| Android sistem bildiriminin kayıtlı PendingIntent'i ile bağlı Assignment/Exam açma | PASS | Android emülatöründe gerçek sistem bildirimi yerel olarak oluşturuldu ve kayıtlı PendingIntent çalıştırıldı. Bu senaryoda FCM kullanılmadı. |
+| Android yeniden başlatma ve zaman dilimi farkı | PASS | Cihaz yeniden başlatıldı. Gözlemlenen zaman dilimi America/Los_Angeles → GMT oldu. Görev ve duyuru alarmı için kaydedilen zaman damgaları korundu. |
+| Cihaz duvar saatini elle ileri/geri alma | NOT RUN | Bu turda duvar saati elle değiştirilmedi |
+| Bildirim iznini reddetme uyarısı | NOT RUN | Uyarı uygulandı. Cihaz koşuları sistem bildirimi izni verilerek yürütüldü. |
+| Duyuru Snooze işleminden 10 dakika sonra ikinci tetikleme | NOT RUN | Duyuru Snooze alarmı kuruldu ve iptal edildi. Gerçek ikinci tetikleme görev hatırlatmasıyla doğrulandı. |
+
+[Android öğretmen-öğrenci testi](verification/teacher-flow-workflow-retest.txt) · [Ders yönetimi testi](verification/teacher-flow-course-final.txt) · [Firestore testleri](verification/teacher-flow-firestore-final.txt) · [Zamanlayıcı ölçümü](verification/teacher-flow-schedule-timing.txt) · [Canlı gönderici kontrolü](verification/teacher-flow-live-check.txt) · [10 dakika erteleme](verification/teacher-flow-snooze.txt) · [Alarm zamanları](verification/teacher-flow-alarm-times.txt) · [Öğrenci seçimi ekranı](verification/teacher-flow-teacher-course-membership.png) · [Öğrenci hatırlatma ekranı](verification/teacher-flow-student-reminder-scheduled.png) · [Sistem bildiriminden açılan ödev](verification/teacher-flow-linked-assignment.png) · [Sistem bildiriminden açılan sınav](verification/teacher-flow-linked-exam.png)
+
+## Canlıya geçiş
+
+Firebase Console'da Email/Password, kullanıcı rolleri, öğretmene özel dizin ve karşılıklı üyelik kayıtları doğrulanmalı. Onay sonrası Firestore kuralları ve indeksler yayımlanmalı, zamanlama indeksi hazır olmalı ve güncel Spark göndericisine Firestore ile FCM yetkisi sağlanmalı. Canlı FCM doğrulaması bu kurulumdan sonra öğretmen ekranından başlatılmalı. Ayrıntılar [README.md](README.md) dosyasında.
+
+## Değişen dosyalar
+
+- Android uygulaması: `AnnouncementStore.kt`, `AnnouncementViews.kt`, `AnnouncementNotifications.kt`, `Coursework.kt`, `SchoolLessonsActivity.kt`.
+- Backend: `firestore.rules`, `firestore.indexes.json`, `functions/delivery.js`, `functions/index.js`, `functions/local-sender.js`.
+- Testler: `AnnouncementDeliveryTest.kt`, `CourseManagementTest.kt`, `EmulatorWorkflowTest.kt`, `SnoozeDeliveryTest.kt`, `tests/announcement-emulator-test.cjs`, `tests/seed-device-emulator.cjs`.
+- Belgeler: `README.md`, `FinalVerificationReport.md`. Bu turdaki test çıktıları `verification/teacher-flow-*` dosyalarındadır.
+
+---
+
+# Önceki Spark doğrulaması (tarihsel)
 
 26 Kasım 2026 · studybuddy-78253 · Güncel ekip paylaşımı: HANDOFF_TR.md
 

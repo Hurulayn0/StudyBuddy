@@ -24,7 +24,16 @@ class CourseManagementTest {
     private fun waitText(text: String) {
         compose.waitUntil(20_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     }
-    private fun click(text: String) { compose.onNodeWithText(text).performScrollTo().performClick() }
+    private fun click(text: String) {
+        compose.waitUntil(20_000) { compose.onAllNodes(hasText(text) and isEnabled()).fetchSemanticsNodes().size == 1 }
+        val node = compose.onNode(hasText(text) and isEnabled())
+        if (!node.isDisplayed()) node.performScrollTo()
+        node.performClick()
+    }
+
+    private fun waitForSelectionToClose() = compose.waitUntil(15_000) {
+        compose.onAllNodesWithText("Cancel").fetchSemanticsNodes().isEmpty()
+    }
 
     @Test fun teacherCanRemoveReassignCreateEditAndDeleteWithoutDeletingExistingCourse() {
         assumeTrue(BuildConfig.USE_FIREBASE_EMULATORS &&
@@ -36,12 +45,17 @@ class CourseManagementTest {
         Tasks.await(FirebaseConnection.auth().signInWithEmailAndPassword("teacher-device@example.test", "DeviceTest123!"), 15, TimeUnit.SECONDS)
         waitText("Teacher Home")
         click("Manage lessons")
-        waitText("Assign students (1)")
-        click("Assign students (1)")
-        compose.onNode(isToggleable()).performScrollTo().performClick()
-        waitText("Assign students (0)")
-        compose.onNode(isToggleable()).performScrollTo().performClick()
-        waitText("Assign students (1)")
+        waitText("Local student")
+        click("Select Students")
+        click("Deselect All")
+        click("Save students")
+        waitForSelectionToClose()
+        waitText("No students assigned.")
+        click("Select Students")
+        click("Select All")
+        click("Save students")
+        waitForSelectionToClose()
+        waitText("Local student")
         click("+ Add lesson")
         val name = "UI regression ${System.currentTimeMillis()}"
         compose.onNodeWithText("Lesson name").performTextInput(name)
@@ -52,14 +66,17 @@ class CourseManagementTest {
         val lessons = FirebaseConnection.firestore().collection("users").document("device_teacher").collection("lessons")
         val created = Tasks.await(lessons.whereEqualTo("name", name).get(Source.SERVER), 15, TimeUnit.SECONDS).documents.single().reference
         try {
-            compose.onAllNodesWithText("Edit lesson").onFirst().performScrollTo().performClick()
+            waitText(name)
+            val withinLesson = hasAnyAncestor(hasTestTag("lesson-device_teacher/${created.id}"))
+            compose.onNode(hasText("Edit lesson") and withinLesson).performScrollTo().performClick()
             compose.onNodeWithText("Room").performScrollTo().performTextReplacement("B202")
             click("Save lesson")
             compose.waitUntil(15_000) { Tasks.await(created.get(Source.SERVER), 10, TimeUnit.SECONDS).getString("room") == "B202" }
-            compose.onAllNodesWithText("Delete lesson").onFirst().performScrollTo().performClick()
+            compose.onNode(hasText("Delete lesson") and withinLesson).performScrollTo().performClick()
             compose.waitUntil(15_000) { !Tasks.await(created.get(Source.SERVER), 10, TimeUnit.SECONDS).exists() }
             assertTrue(Tasks.await(lessons.document("device_course").get(Source.SERVER), 10, TimeUnit.SECONDS).exists())
-            assertEquals(listOf("device_student"), Tasks.await(lessons.document("device_course").get(Source.SERVER), 10, TimeUnit.SECONDS).get("students"))
+            val members = Tasks.await(lessons.document("device_course").get(Source.SERVER), 10, TimeUnit.SECONDS).get("students") as List<*>
+            assertEquals(setOf("device_student", "device_second_student"), members.toSet())
         } finally { Tasks.await(created.delete(), 10, TimeUnit.SECONDS) }
         println("StudyBuddy course UI: remove/reassign membership, create, edit and delete passed; existing course retained")
     }

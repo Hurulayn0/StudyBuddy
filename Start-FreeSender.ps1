@@ -26,5 +26,11 @@ Remove-Item Env:FIRESTORE_EMULATOR_HOST -ErrorAction SilentlyContinue
 Remove-Item Env:FUNCTIONS_EMULATOR -ErrorAction SilentlyContinue
 Remove-Item Env:SENDER_TEACHER_UID -ErrorAction SilentlyContinue
 Write-Host 'StudyBuddy FREE sender. Keep this window and the computer open. Ctrl+C stops it.'
-if ($CheckOnly) { & $senderNode functions/local-sender.js --check } else { & $senderNode functions/local-sender.js }
+$senderArgs = @()
+if ((& $senderNode -p "process.allowedNodeEnvironmentFlags.has('--use-system-ca')") -eq 'true') {
+    $senderArgs += '--use-system-ca'
+}
+$senderArgs += 'functions/local-sender.js'
+if ($CheckOnly) { $senderArgs += '--check' }
+& $senderNode @senderArgs
 if ($LASTEXITCODE -ne 0) { throw 'Sender stopped with an error. Check Firebase login and internet access.' }

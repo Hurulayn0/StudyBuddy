@@ -26,7 +26,7 @@ function token(uid) {
 async function request(uid, path, method = "GET", body) {
   const response = await fetch(base + path, {
     method,
-    headers: { Authorization: `Bearer ${token(uid)}`, "Content-Type": "application/json" },
+    headers: { ...(uid ? { Authorization: `Bearer ${token(uid)}` } : {}), "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,
   });
   return { status: response.status, body: await response.json() };
@@ -46,7 +46,7 @@ async function main() {
   const student = db.doc("users/student");
   const outsider = db.doc("users/outsider");
   await Promise.all([
-    teacher.set({ role: "teacher" }), student.set({ role: "student" }), outsider.set({ role: "student" }),
+    teacher.set({ role: "teacher", studentDirectory: { student: { name: "Student" } } }), student.set({ role: "student" }), outsider.set({ role: "student" }),
     db.doc("users/otherTeacher").set({ role: "teacher" }),
     teacher.collection("students").doc("student").set({}),
     // An assigned account with a non-student role is also excluded.
@@ -73,8 +73,27 @@ async function main() {
   };
   await commit("student", [members], 403);
   await commit("otherTeacher", [members], 403);
+  await commit("teacher", [{ ...members, update: { ...members.update, fields: { students: strings("outsider") } } }], 403);
+  assert.equal((await request("student", "/users/teacher")).status, 403);
+  assert.equal((await request("otherTeacher", "/users/teacher")).status, 403);
+  assert.equal((await request(null, "/users/teacher")).status, 403);
+  assert.equal((await request("teacher", "/users")).status, 403);
+  assert.equal((await request("teacher", "/users/outsider")).status, 403);
+  assert.equal((await request("otherTeacher", "/users/teacher/students")).status, 403);
+  assert.equal((await request("student", "/users/teacher/students")).status, 403);
+  const directory = (await request("teacher", "/users/teacher")).body.fields.studentDirectory.mapValue.fields;
+  assert.deepEqual(Object.keys(directory), ["student"]);
+  assert.equal(directory.student.mapValue.fields.name.stringValue, "Student");
+  await commit("teacher", [{
+    update: { name: doc("users/teacher"), fields: { studentDirectory: { mapValue: {} } } },
+    updateMask: { fieldPaths: ["studentDirectory"] },
+  }], 403);
+  console.log("PASS: Private directory scope, cross-roster access denials and client directory writes denied");
   await commit("teacher", [members], 200);
   assert.equal((await request("student", "/users/teacher/lessons/lesson")).status, 200);
+  await teacher.update({ "studentDirectory.student": FieldValue.delete() });
+  assert.equal((await request("student", "/users/teacher/lessons/lesson")).status, 403);
+  await teacher.update({ "studentDirectory.student": { name: "Student" } });
   assert.equal((await request("outsider", "/users/teacher/lessons/lesson")).status, 403);
   assert.equal((await request("otherTeacher", "/users/teacher/lessons/lesson")).status, 403);
   const enrollment = [
@@ -83,6 +102,8 @@ async function main() {
   ];
   await commit("teacher", enrollment.slice(0, 1), 403);
   await commit("student", enrollment, 403);
+  await commit("teacher", enrollment, 403);
+  await teacher.update({ "studentDirectory.outsider": { name: "Second student" } });
   await commit("teacher", enrollment, 200);
   assert.equal((await request("outsider", "/users/teacher/lessons/lesson")).status, 403);
   const lessonQuery = {
@@ -222,12 +243,13 @@ async function main() {
   assert.equal(sent.length, 1);
   console.log("PASS: Firestore authorization, delivery, replay deduplication, and device cleanup (FCM mocked)");
 
-  async function deliverLinked(id, linkKind, linkId, targets) {
+  async function deliverLinked(id, linkKind, linkId, targets, expected = 200) {
     const path = "users/teacher/announcements/" + id;
     const ref = db.doc(path);
     await commit("teacher", [{ ...draft, update: { name: doc(path), fields: {
       ...draft.update.fields, linkKind: str(linkKind), linkId: str(linkId), targets: strings(...targets),
-    } } }], 200);
+    } } }], expected);
+    if (expected !== 200) return;
     const before = await ref.get();
     await commit("teacher", [{ ...queue, update: { ...queue.update, name: doc(path) } }], 200);
     await deliverAnnouncement.run({ data: { before, after: await ref.get() },
@@ -236,15 +258,14 @@ async function main() {
   }
 
   await commit("teacher", enrollment, 200);
-  const linked = await deliverLinked("c".repeat(20), "coursework", "exam", ["student", "outsider"]);
-  assert.equal(linked.get("intendedRecipientCount"), 2);
+  await deliverLinked("c".repeat(20), "coursework", "exam", ["student", "outsider"], 403);
+  const linked = await deliverLinked("c".repeat(20), "coursework", "exam", ["student"]);
+  assert.equal(linked.get("intendedRecipientCount"), 1);
   assert.equal(linked.get("recipientCount"), 1);
   const linkedInbox = (uid, id) => db.doc("users/" + uid + "/inbox/teacher_" + id);
   assert.equal((await linkedInbox("student", "c".repeat(20)).get()).get("linkId"), "exam");
   assert.equal((await linkedInbox("outsider", "c".repeat(20)).get()).exists, false);
-  const failed = await deliverLinked("d".repeat(20), "lesson", "lesson", ["outsider"]);
-  assert.equal(failed.get("recipientCount"), 0);
-  assert.equal(failed.get("pushAccepted"), 0);
+  await deliverLinked("d".repeat(20), "lesson", "lesson", ["outsider"], 403);
   const differentTeacher = "users/otherTeacher/lessons/otherLesson";
   await db.doc(differentTeacher).set({ name: "Private" });
   await commit("teacher", [{ ...draft, update: {
@@ -255,6 +276,36 @@ async function main() {
   assert.equal((await linkedInbox("student", "c".repeat(20)).get()).exists, true);
   assert.equal((await request("student", "/users/teacher/coursework/exam")).status, 403);
   console.log("PASS: Linked delivery excludes unassigned students, failed history counts, and retained inbox after record removal");
+  const atomicId = "h".repeat(20);
+  const atomicCourse = teacher.collection("coursework").doc(atomicId);
+  const atomicAnnouncement = teacher.collection("announcements").doc(atomicId);
+  const due = { timestampValue: new Date(Date.now() + 86_400_000).toISOString() };
+  const immediate = {
+    update: { name: doc(atomicAnnouncement.path), fields: {
+      title: str("Atomic assignment"), body: str("Created from lesson"),
+      type: str("assignment"), status: str("queued"), targets: strings("student"),
+      linkKind: str("coursework"), linkId: str(atomicId), lessonId: str("lesson"), due,
+    } },
+    updateTransforms: [serverTime("createdAt"), serverTime("sentAt")],
+  };
+  const task = {
+    update: { name: doc(atomicCourse.path), fields: {
+      lessonId: str("lesson"), type: str("assignment"), title: str("Atomic assignment"),
+      body: str("Created from lesson"), due, students: strings("student"),
+    } },
+    updateTransforms: [serverTime("createdAt")],
+  };
+  await commit("teacher", [immediate], 403);
+  const beforeAtomic = await atomicAnnouncement.get();
+  await commit("teacher", [task, immediate], 200);
+  await deliverAnnouncement.run({ data: { before: beforeAtomic, after: await atomicAnnouncement.get() },
+    params: { teacherUid: "teacher", announcementId: atomicId } });
+  assert.equal((await atomicAnnouncement.get()).get("status"), "delivered");
+  assert.equal((await request("student", "/users/teacher/coursework/" + atomicId)).status, 200);
+  await commit("teacher", [{ delete: doc(atomicCourse.path) }], 200);
+  assert.equal((await atomicAnnouncement.get()).get("lessonId"), "lesson");
+  assert.equal((await linkedInbox("student", atomicId).get()).exists, true);
+  console.log("PASS: Atomic coursework and Send Now, retained history after coursework deletion");
   const { drainTeacher } = require('../functions/local-sender');
   const queuedRef = teacher.collection('announcements').doc('f'.repeat(20));
   await queuedRef.set({title:'Free sender',body:'Recover queued work after startup',type:'general',status:'queued',sentAt:new Date(),targets:['student']});
@@ -266,6 +317,21 @@ async function main() {
   assert.equal(await drainTeacher(await teacher.get()),0);
   await queuedRef.update({leaseUntil:Date.now()-1});
   assert.equal(await drainTeacher(await teacher.get()),1);
+  const scheduled = teacher.collection("announcements").doc("g".repeat(20));
+  await commit("teacher", [{
+    ...draft, update: { name: doc(scheduled.path), fields: {
+      ...draft.update.fields, status: str("scheduled"), targets: strings("student"),
+      scheduledFor: { timestampValue: new Date(Date.now() + 60_000).toISOString() },
+    } },
+  }], 200);
+  assert.equal(await drainTeacher(await teacher.get()), 0);
+  assert.equal((await scheduled.get()).get("status"), "scheduled");
+  await scheduled.update({ scheduledFor: new Date(Date.now() - 1000) });
+  assert.equal(await drainTeacher(await teacher.get()), 1);
+  assert.equal((await scheduled.get()).get("status"), "delivered");
+  assert.equal((await student.collection("inbox").doc("teacher_" + scheduled.id).get()).exists, true);
+  assert.equal(await drainTeacher(await teacher.get()), 0);
+  console.log("PASS: Future send held, due send processed once (FCM mocked)");
   console.log('PASS: Free worker drains queued work, skips active leases, recovers expired leases and avoids replay');
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

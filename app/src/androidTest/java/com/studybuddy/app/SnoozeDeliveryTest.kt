@@ -7,12 +7,66 @@ import android.os.Build
 import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
 import com.studybuddy.app.notifications.TaskNotifications
+import com.studybuddy.app.notifications.AnnouncementNotifications
+import com.studybuddy.app.notifications.FirebaseConnection
+import com.google.android.gms.tasks.Tasks
+import java.util.concurrent.TimeUnit
 import java.io.File
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class SnoozeDeliveryTest {
+    @Test fun announcementReminderCanBeEditedSnoozedAndCancelled() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        assumeTrue(BuildConfig.USE_FIREBASE_EMULATORS &&
+            InstrumentationRegistry.getArguments().getString("announcementReminder") == "true")
+        val context = instrumentation.targetContext
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val auth = FirebaseConnection.auth()
+        val uid = Tasks.await(auth.signInWithEmailAndPassword(
+            "student-device@example.test", "DeviceTest123!"), 20, TimeUnit.SECONDS).user!!.uid
+        val id = "device_course"
+        if (Build.VERSION.SDK_INT >= 31) {
+            val shell = instrumentation.uiAutomation.executeShellCommand(
+                "appops set ${context.packageName} SCHEDULE_EXACT_ALARM allow")
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(shell).use { it.readBytes() }
+        }
+        if (Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.grantRuntimePermission(
+            context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        fun visible() = manager.activeNotifications.filter { it.tag == "announcement_reminders:$uid:$id" }
+        fun waitUntil(condition: () -> Boolean) {
+            val deadline = SystemClock.elapsedRealtime() + 15_000
+            while (!condition() && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(75)
+            assertTrue(condition())
+        }
+        try {
+            val initial = System.currentTimeMillis() + 120_000
+            assertTrue(AnnouncementNotifications.schedule(context, uid, id, initial))
+            assertEquals(initial, AnnouncementNotifications.scheduledAt(context, uid, id))
+            val edited = System.currentTimeMillis() + 5_000
+            assertTrue(AnnouncementNotifications.schedule(context, uid, id, edited))
+            assertEquals(edited, AnnouncementNotifications.scheduledAt(context, uid, id))
+            waitUntil { visible().isNotEmpty() }
+            val first = visible().single()
+            assertTrue(first.postTime >= edited)
+            assertEquals(0L, AnnouncementNotifications.scheduledAt(context, uid, id))
+            val action = first.notification.actions.single { it.title.toString() == "Snooze 10 min" }
+            val now = System.currentTimeMillis()
+            action.actionIntent.send()
+            waitUntil { AnnouncementNotifications.scheduledAt(context, uid, id) > 0 && visible().isEmpty() }
+            val snoozed = AnnouncementNotifications.scheduledAt(context, uid, id)
+            assertTrue(snoozed in (now + 600_000)..(now + 605_000))
+            action.actionIntent.send()
+            assertEquals(snoozed, AnnouncementNotifications.scheduledAt(context, uid, id))
+            AnnouncementNotifications.cancelReminder(context, uid, id)
+            assertEquals(0L, AnnouncementNotifications.scheduledAt(context, uid, id))
+            println("StudyBuddy announcement scheduled=$edited delivered=${first.postTime} delta=${first.postTime - edited} snoozed=$snoozed cancelled=true")
+        } finally {
+            AnnouncementNotifications.cancelReminder(context, uid, id)
+        }
+    }
+
     @Test fun notificationActionReschedulesAndDeliversOnceAfterTenMinutes() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         assumeTrue(InstrumentationRegistry.getArguments().getString("realSnooze") == "true")

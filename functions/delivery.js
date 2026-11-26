@@ -8,7 +8,7 @@ let messaging;
 function setMessaging(value) { messaging = value; }
 async function deliverAnnouncement(event) {
   const { before, after } = event.data;
-  if (after.get("status") !== "queued" || before.get("status") === "queued") return;
+  if (!after.exists || after.get("status") !== "queued" || before.get("status") === "queued") return;
   const teacher = after.ref.parent.parent;
   const { teacherUid, announcementId } = event.params;
   const inboxId = `${teacherUid}_${announcementId}`;
@@ -59,7 +59,9 @@ async function deliverAnnouncement(event) {
           tx.get(student), tx.get(teacher), tx.get(teacher.collection("students").doc(uid)), tx.get(inbox),
         ]);
         let allowed = profile.get("role") === "student" &&
-          teacherProfile.get("role") === "teacher" && assignment.exists;
+          teacherProfile.get("role") === "teacher" && assignment.exists &&
+          (!teacherProfile.get("studentDirectory") ||
+           Object.hasOwn(teacherProfile.get("studentDirectory"), uid));
         if (allowed && linkKind) {
           let lessonId = linkId;
           if (linkKind === "coursework") {
@@ -142,10 +144,12 @@ async function sendToDevice(uid, inboxId, device, attempts) {
     });
     result = { status: "accepted", sentAt: new Date(), messageId };
   } catch (error) {
-    result = { status: "failed" };
+    const errorCode = error.code || "unknown";
+    console.error(`FCM did not accept a push (${errorCode}).`);
+    result = { status: "failed", errorCode };
     if (error.code === "messaging/registration-token-not-registered" ||
         error.code === "messaging/invalid-registration-token") {
-      result = { status: "invalidToken" };
+      result = { status: "invalidToken", errorCode };
       await db.runTransaction(async (tx) => {
         const current = await tx.get(device.ref);
         if (current.get("token") === claim.token) tx.delete(device.ref);

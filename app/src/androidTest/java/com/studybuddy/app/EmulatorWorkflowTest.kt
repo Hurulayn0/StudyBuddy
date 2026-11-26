@@ -24,7 +24,8 @@ class EmulatorWorkflowTest {
         compose.waitUntil(30_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     }
     private fun click(text: String) {
-        val node = compose.onNodeWithText(text)
+        compose.waitUntil(20_000) { compose.onAllNodes(hasText(text) and isEnabled()).fetchSemanticsNodes().size == 1 }
+        val node = compose.onNode(hasText(text) and isEnabled())
         try { node.performScrollTo() } catch (_: AssertionError) { /* Navigation bars need no scrolling. */ }
         node.performClick()
     }
@@ -47,6 +48,9 @@ class EmulatorWorkflowTest {
     @Test fun teacherAssignmentCourseworkDeliveryAndStudentNavigation() {
         assumeTrue(BuildConfig.USE_FIREBASE_EMULATORS &&
             InstrumentationRegistry.getArguments().getString("deviceWorkflow") == "true")
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.grantRuntimePermission(
+            instrumentation.targetContext.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
         compose.runOnUiThread { FirebaseConnection.auth().signOut() }
         login("Teacher", "WrongPassword")
         waitText("Sign-in failed. Check your email, password, and connection.")
@@ -54,28 +58,50 @@ class EmulatorWorkflowTest {
         waitText("Teacher Home")
         click("Manage lessons")
         waitText("Device verification course")
-        click("Assign students (0)")
+        click("Select Students")
+        click("Deselect All")
+        compose.onNodeWithText("Search by name or email").performTextInput("student-device@example.test")
         compose.onNode(isToggleable()).performScrollTo().performClick()
-        waitText("Assign students (1)")
+        click("Deselect All")
+        click("Select All")
+        compose.onNodeWithText("Search by name or email").performTextReplacement("")
         screenshot("teacher-course-membership")
+        click("Save students")
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("Cancel").fetchSemanticsNodes().isEmpty() }
+        waitText("Local student")
+        waitText("Second student")
+        val runId = System.currentTimeMillis()
         for (kind in listOf("assignment", "exam")) {
             click("New $kind")
-            compose.onNodeWithText("Title").performTextInput("Created $kind from Android")
+            val courseworkTitle = "Android $kind $runId"
+            compose.onNodeWithText("Title").performTextInput(courseworkTitle)
             compose.onNodeWithText("Description").performTextInput("Android UI verification details")
-            click("Save")
+            click("Send Now")
             compose.waitUntil(15_000) { compose.onAllNodesWithText("Saving…").fetchSemanticsNodes().isEmpty() &&
                 compose.onAllNodesWithText("Title").fetchSemanticsNodes().isEmpty() }
+            compose.waitUntil(15_000) { compose.onAllNodesWithText(courseworkTitle).fetchSemanticsNodes().size >= 2 }
+        }
+        val lessonAnnouncementTitle = "Lesson announcement $runId"
+        click("New announcement")
+        compose.onNodeWithText("Title").performScrollTo().performTextInput(lessonAnnouncementTitle)
+        compose.onNodeWithText("Description").performScrollTo().performTextInput("Sent from Lesson Management")
+        click("Selected Students")
+        compose.onNodeWithText("Search by name or email").performScrollTo().performTextInput("student-device@example.test")
+        compose.onNode(isToggleable()).performScrollTo().performClick()
+        click("Send Now")
+        compose.waitUntil(15_000) {
+            compose.onAllNodesWithText(lessonAnnouncementTitle).fetchSemanticsNodes().size >= 2
         }
         pressBack()
         waitText("Teacher Home")
-        compose.onNodeWithText("Title").performScrollTo().performTextInput("Device announcement")
+        val announcementTitle = "Device announcement $runId"
+        compose.onNodeWithText("Title").performScrollTo().performTextInput(announcementTitle)
         compose.onNodeWithText("Description").performScrollTo().performTextInput("Course-linked Android delivery verification")
         click("Link a lesson, assignment or exam")
         click("Lesson: Device verification course")
-        click("Save draft")
-        waitText("Device announcement")
-        compose.onNodeWithText("Device announcement").performScrollTo().performClick()
-        click("Send to students")
+        click("Send Now")
+        waitText(announcementTitle)
+        compose.onNodeWithText(announcementTitle).performScrollTo().performClick()
         waitText("Partial · Inbox saved, no registered devices")
         screenshot("teacher-delivery-status")
         click("Close")
@@ -87,11 +113,20 @@ class EmulatorWorkflowTest {
         compose.onNodeWithText("Device assignment").performScrollTo().assertIsDisplayed()
         screenshot("student-coursework")
         click("Notifications")
-        waitText("Device announcement")
-        compose.onNodeWithText("Device announcement").performScrollTo().performClick()
+        waitText(announcementTitle)
+        compose.onNodeWithText(announcementTitle).performScrollTo().performClick()
         waitText("Device verification course")
         compose.onNodeWithText("Device verification course").assertIsDisplayed()
         screenshot("student-linked-course")
+        click("Schedule reminder")
+        click("Save")
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("Reminder scheduled", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        screenshot("student-reminder-scheduled")
+        click("Cancel scheduled reminder")
+        waitText("Reminder cancelled.")
+        click("Close")
         pressBack()
         waitText("Teacher announcements")
         val auth = FirebaseConnection.auth()
@@ -99,7 +134,8 @@ class EmulatorWorkflowTest {
         org.junit.Assert.assertEquals("device_student", student)
         val inbox = Tasks.await(FirebaseConnection.firestore().collection("users").document(student)
             .collection("inbox").get(), 15, TimeUnit.SECONDS)
-        org.junit.Assert.assertTrue(inbox.documents.any { it.getString("title") == "Device announcement" })
-        println("StudyBuddy workflow: wrong password, teacher login, course assignment, assignment/exam creation, automatic local Function delivery, student login and linked course navigation passed")
+        org.junit.Assert.assertTrue(inbox.documents.any { it.getString("title") == announcementTitle })
+        org.junit.Assert.assertTrue(inbox.documents.any { it.getString("title") == lessonAnnouncementTitle })
+        println("StudyBuddy workflow: wrong password, teacher login, course assignment, assignment/exam creation, local worker delivery, student login and linked course navigation passed")
     }
 }

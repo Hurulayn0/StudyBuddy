@@ -6,6 +6,7 @@ process.env.GCLOUD_PROJECT = project;
 const { deliverAnnouncement, db } = require("./delivery");
 const { initializeApp } = require("firebase-admin/app");
 const { getMessaging } = require("firebase-admin/messaging");
+const { FieldValue, Timestamp } = require("firebase-admin/firestore");
 
 async function configure() {
   if (process.env.FIRESTORE_EMULATOR_HOST) {
@@ -20,10 +21,13 @@ async function configure() {
     const api = require(path.join(root, "lib/api"));
     const account = auth.getGlobalDefaultAccount();
     if (!account?.tokens?.refresh_token) throw new Error("Run firebase login first");
-    const { GoogleAuth, UserRefreshClient } = require("google-auth-library");
-    const client = new UserRefreshClient({ clientId: api.clientId(), clientSecret: api.clientSecret(),
-      refreshToken: account.tokens.refresh_token });
-    db.settings({ auth: new GoogleAuth({ authClient: client, projectId: project }) });
+    // Let Firestore's installed Google Auth version construct its own refresh client.
+    db.settings({ credentials: {
+      type: "authorized_user",
+      client_id: api.clientId(),
+      client_secret: api.clientSecret(),
+      refresh_token: account.tokens.refresh_token,
+    } });
     // Admin Messaging accepts a refreshing access-token credential. Firestore above
     // uses Google Auth's authorized-user credentials independently.
     const app = initializeApp({ projectId: project, credential: {
@@ -41,22 +45,46 @@ async function configure() {
 }
 
 async function drainTeacher(teacher) {
-  const queue = await teacher.ref.collection("announcements").where("status", "==", "queued").limit(10).get();
+  const announcements = teacher.ref.collection("announcements");
+  const now = Timestamp.now();
+  const due = await announcements.where("status", "==", "scheduled")
+    .where("scheduledFor", "<=", now).limit(10).get().catch(error => {
+      console.error(`Scheduled queue unavailable (${error.code || "unknown"}). Immediate queue will still run.`);
+      return null;
+    });
+  for (const entry of due?.docs ?? []) {
+    await db.runTransaction(async (tx) => {
+      const current = await tx.get(entry.ref);
+      if (current.get("status") === "scheduled" && current.get("scheduledFor").toMillis() <= now.toMillis()) {
+        tx.update(entry.ref, { status: "queued", sentAt: FieldValue.serverTimestamp() });
+      }
+    });
+  }
+  const queue = await announcements.where("status", "==", "queued").limit(10).get();
   let count = 0;
   for (const after of queue.docs) {
     if ((after.get("leaseUntil") || 0) > Date.now()) continue;
-    await deliverAnnouncement({ data: { before: { get: () => "draft" }, after },
-      params: { teacherUid: teacher.id, announcementId: after.id } });
-    count++;
+    try {
+      await deliverAnnouncement({ data: { before: { get: () => "draft" }, after },
+        params: { teacherUid: teacher.id, announcementId: after.id } });
+      count++;
+    } catch (error) {
+      console.error(`Announcement processing failed (${error.code || "unknown"}); queued work retained.`);
+    }
   }
   return count;
 }
 async function main() {
   await configure();
   if (process.argv.includes("--check")) {
-    await db.collection("users").limit(1).get();
-    console.log(`READY: ${project}; no billing or deployment changes`);
-    await db.terminate();
+    try {
+      await db.collection("users").where("role", "==", "teacher").limit(1).get();
+      console.log(`READY: ${project}; Firestore RunQuery on users succeeded`);
+    } catch (error) {
+      throw new Error(`Firestore RunQuery on projects/${project}/databases/(default)/documents/users failed (${error.code || "unknown"}).`);
+    } finally {
+      await db.terminate();
+    }
     return;
   }
   const seconds = Number(process.env.SENDER_INTERVAL_SECONDS || 60);

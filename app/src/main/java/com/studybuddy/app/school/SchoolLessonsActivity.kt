@@ -21,6 +21,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
@@ -119,7 +120,6 @@ class SchoolLessonsActivity : ComponentActivity() {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 TextButton(onClick = { finish() }) { Text("‹ Back", color = purple) }
                 Text(if (teacherMode) "Lesson management" else "My lessons", style = MaterialTheme.typography.headlineMedium, color = Color(0xFF392D57))
-                if (teacherMode) TeacherRoster(uid)
                 if (teacherMode) Button(onClick = { editing = null; name = ""; adding = !adding }, modifier = Modifier.fillMaxWidth()) { Text(if (adding) "Close form" else "+ Add lesson") }
                 if (adding && teacherMode) Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -139,8 +139,10 @@ class SchoolLessonsActivity : ComponentActivity() {
                 TextButton(onClick = { startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)) }) { Text("Notification settings") }
                 if (lessons.isEmpty()) Text(if (teacherMode) "No lessons yet." else "Assigned lessons will appear here.")
                 visible.forEach { lesson ->
-                    Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = if (now in lesson.start until lesson.end) Color(0xFFE9DFFF) else Color.White)) {
+                    key(lesson.cloudId) {
+                    Card(modifier = Modifier.testTag("lesson-${lesson.cloudId}"), shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = if (now in lesson.start until lesson.end) Color(0xFFE9DFFF) else Color.White)) {
                         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (teacherMode) Text("Lesson Information", style = MaterialTheme.typography.titleMedium)
                             Text(lesson.status(now), color = purple, style = MaterialTheme.typography.labelLarge)
                             Text(lesson.name, style = MaterialTheme.typography.titleLarge)
                             Text(lesson.teacher + if (lesson.room.isNotBlank()) " · ${lesson.room}" else "")
@@ -149,6 +151,7 @@ class SchoolLessonsActivity : ComponentActivity() {
                                 val lessonId = lesson.cloudId.substringAfter('/')
                                 val students = LessonEnrollees(uid, lessonId)
                                 CourseworkComposer(uid, lessonId, students)
+                                TeacherLessonRecords(uid, lessonId)
                                 TextButton(onClick = {
                                     editing = lesson.cloudId.substringAfter('/')
                                     name = lesson.name
@@ -165,6 +168,7 @@ class SchoolLessonsActivity : ComponentActivity() {
                                 }) { Text("Delete lesson") }
                             }
                         }
+                    }
                     }
                 }
             }

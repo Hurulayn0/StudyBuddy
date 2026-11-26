@@ -1,5 +1,23 @@
 # StudyBuddy
 
+## Teacher directory, lesson history and Spark delivery
+
+Open **Teacher Home → Manage lessons → Select Students** to search the assigned directory by name or email, select individual students or use **Select All**, and save the lesson membership. Uncheck a student and save to remove them from the lesson. Teacher Home supports **All Students**, **Students in Selected Lesson**, and **Selected Students**. Linking a lesson or coursework limits the selectable audience to that record's eligible students. The count is shown before submission.
+
+From Lesson Management, use **New assignment**, **New exam**, or **New announcement**. The lesson shows coursework, announcements, and notification history as they update. Editing or deleting coursework leaves its sent announcement and student inbox history available. Newly created coursework and its notification share an ID and are committed together.
+
+**Send Now** writes to the Firestore queue. **Schedule** stores a future instant and the existing desktop worker picks it up when due. With the default 60-second polling interval, delivery timing depends on the worker being online, queue load, and connectivity. Student reminder alarms are local to the device. Android exact-alarm and notification settings apply.
+
+### Firebase Console setup after approval
+
+1. Keep the existing Spark project. In Authentication, verify Email/Password is enabled and the intended users exist. In Firestore, verify that their `users/{uid}` documents have the correct administrator-assigned `role`.
+2. For each teacher, populate `users/{teacherUid}.studentDirectory` as a Firestore map keyed by authorized student UID. Each value is a map with `name` and `email` strings. Carry over approved existing roster members and disclose only the contact details needed for selection. Maintain the reciprocal empty documents `users/{teacherUid}/students/{studentUid}` and `users/{studentUid}/teachers/{teacherUid}`. On revocation remove the directory entry and both links, and remove the student from affected lessons. Teachers select by name/email in the app.
+3. After deployment approval, publish `firestore.rules` and `firestore.indexes.json`. Wait for the `announcements` index on `status` and `scheduledFor` to be ready. The existing coursework index is still used.
+4. Run the updated desktop sender on a trusted online computer. Its credential needs Firestore access and permission to send FCM HTTP v1 messages to this project. Run `Start-FreeSender.ps1 -CheckOnly` to verify Firestore connectivity. Check the Windows sender log for actual queue processing. The sender uses credentials on the host.
+5. Verify the updated Android app using a teacher, a selected student, and an unselected student. Test notification permission, system notification delivery, and opening the linked content in foreground, background, and after normal process exit.
+
+See [FinalVerificationReport.md](FinalVerificationReport.md) for current test status and deployment dependencies.
+
 StudyBuddy is a Kotlin Android app for teacher announcements, student tasks, study sessions and reminders.
 
 

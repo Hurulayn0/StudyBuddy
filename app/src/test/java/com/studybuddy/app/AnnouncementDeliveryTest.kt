@@ -24,7 +24,7 @@ class AnnouncementDeliveryTest {
     }
 
     @Test fun onlyQueuedShowsPending() {
-        assertEquals("Pending · Queued for sending", delivery.copy(status = "queued").deliveryLabel())
+        assertEquals("Pending · Waiting for the desktop sender", delivery.copy(status = "queued").deliveryLabel())
     }
 
     @Test fun inboxOnlyOrIncompleteFcmCoverageShowsPartial() {

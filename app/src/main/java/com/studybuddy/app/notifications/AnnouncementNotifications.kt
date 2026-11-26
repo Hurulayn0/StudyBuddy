@@ -12,13 +12,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import com.google.firebase.auth.FirebaseAuth
 import com.studybuddy.app.R
 
 internal object AnnouncementNotifications {
     private const val PUSH = "teacher_announcements"
     private const val REMINDER = "announcement_reminders"
     private const val NOTIFICATION_ID = 9500
+    const val SNOOZE_ACTION = "com.studybuddy.app.SNOOZE_ANNOUNCEMENT"
     private const val DEDUP_WINDOW = 2 * 24 * 60 * 60 * 1000L
     private val idPattern = Regex("[A-Za-z0-9_-]{1,150}")
 
@@ -61,12 +61,14 @@ internal object AnnouncementNotifications {
     fun scheduledAt(context: Context, uid: String, id: String): Long =
         reminders(context).getLong(uri(uid, id).toString(), 0)
 
+    @Synchronized
     fun cancelReminder(context: Context, uid: String, id: String) {
         reminders(context).edit().remove(uri(uid, id).toString()).commit()
         context.getSystemService(AlarmManager::class.java).cancel(reminderIntent(context, uid, id))
         context.getSystemService(NotificationManager::class.java).cancel("$REMINDER:$uid:$id", NOTIFICATION_ID)
     }
 
+    @Synchronized
     fun restore(context: Context) {
         reminders(context).all.forEach { (key, time) ->
             val parts = Uri.parse(key).pathSegments
@@ -77,6 +79,7 @@ internal object AnnouncementNotifications {
         }
     }
 
+    @Synchronized
     fun schedule(context: Context, uid: String, id: String, at: Long): Boolean {
         reminders(context).edit().putLong(uri(uid, id).toString(), at).commit()
         val alarms = context.getSystemService(AlarmManager::class.java)
@@ -93,12 +96,23 @@ internal object AnnouncementNotifications {
         return false
     }
 
+    @Synchronized
     fun remind(context: Context, uid: String, id: String) {
         val key = uri(uid, id).toString()
         val at = reminders(context).getLong(key, 0)
         if (at == 0L || at > System.currentTimeMillis()) return
         reminders(context).edit().remove(key).commit()
         if (authorized(uid, id) && canNotify(context)) show(context, uid, id, REMINDER)
+    }
+
+    @Synchronized
+    fun snoozeReminder(context: Context, uid: String, id: String) {
+        if (!authorized(uid, id) || scheduledAt(context, uid, id) != 0L) return
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val tag = "$REMINDER:$uid:$id"
+        if (manager.activeNotifications.none { it.id == NOTIFICATION_ID && it.tag == tag }) return
+        schedule(context, uid, id, System.currentTimeMillis() + 10 * 60_000L)
+        manager.cancel(tag, NOTIFICATION_ID)
     }
 
     private fun authorized(uid: String, id: String): Boolean =
@@ -113,15 +127,21 @@ internal object AnnouncementNotifications {
                 .putExtra("uid", uid).putExtra("announcement_id", id)
         ).getPendingIntent(0, PendingIntent.FLAG_IMMUTABLE)
         val push = channel == PUSH
-        context.getSystemService(NotificationManager::class.java).notify(
-            "$channel:$uid:$id", NOTIFICATION_ID,
-            Notification.Builder(context, channel)
-                .setSmallIcon(R.drawable.ic_notification_book)
-                .setContentTitle(if (push) "New teacher announcement" else "Announcement reminder")
-                .setContentText("Tap to open the announcement.")
-                .setVisibility(Notification.VISIBILITY_PRIVATE)
-                .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true).build()
-        )
+        val builder = Notification.Builder(context, channel)
+            .setSmallIcon(R.drawable.ic_notification_book)
+            .setContentTitle(if (push) "New teacher announcement" else "Announcement reminder")
+            .setContentText("Tap to open the announcement.")
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true)
+        if (!push) {
+            val intent = Intent(context, AnnouncementReminderReceiver::class.java)
+                .setAction(SNOOZE_ACTION).setData(uri(uid, id))
+                .putExtra("uid", uid).putExtra("announcement_id", id)
+            val pending = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+            builder.addAction(Notification.Action.Builder(null, "Snooze 10 min", pending).build())
+        }
+        context.getSystemService(NotificationManager::class.java)
+            .notify("$channel:$uid:$id", NOTIFICATION_ID, builder.build())
     }
 
     fun cancelVisible(context: Context) {
@@ -140,6 +160,10 @@ class AnnouncementReminderReceiver : BroadcastReceiver() {
         }
         val uid = intent.getStringExtra("uid") ?: return
         val id = intent.getStringExtra("announcement_id") ?: return
-        AnnouncementNotifications.remind(context, uid, id)
+        if (intent.action == AnnouncementNotifications.SNOOZE_ACTION) {
+            AnnouncementNotifications.snoozeReminder(context, uid, id)
+        } else {
+            AnnouncementNotifications.remind(context, uid, id)
+        }
     }
 }

@@ -2,7 +2,6 @@ package com.studybuddy.app.notifications
 
 import androidx.compose.runtime.*
 import com.google.firebase.firestore.DocumentSnapshot
-import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import java.util.Date
 
@@ -37,9 +36,31 @@ internal data class Announcement(
     val teacherUid: String? = null,
     val linkKind: String? = null,
     val linkId: String? = null,
+    val lessonId: String? = null,
+    val due: Date? = null,
+    val scheduledFor: Date? = null,
 )
 
 internal fun userDocument(uid: String) = FirebaseConnection.firestore().collection("users").document(uid)
+
+internal fun announcementFields(
+    title: String, body: String, type: String, recipients: List<String>,
+    linkKind: String?, linkId: String?, lessonId: String?, due: Date?,
+    sendNow: Boolean, scheduledFor: Date? = null,
+): Map<String, Any> = buildMap {
+    put("title", title.trim())
+    put("body", body.trim())
+    put("type", type)
+    put("targets", recipients.distinct())
+    put("createdAt", com.google.firebase.firestore.FieldValue.serverTimestamp())
+    put("status", if (scheduledFor != null) "scheduled" else if (sendNow) "queued" else "draft")
+    if (sendNow) put("sentAt", com.google.firebase.firestore.FieldValue.serverTimestamp())
+    scheduledFor?.let { put("scheduledFor", it) }
+    linkKind?.let { put("linkKind", it) }
+    linkId?.let { put("linkId", it) }
+    lessonId?.let { put("lessonId", it) }
+    due?.let { put("due", it) }
+}
 
 @Composable
 internal fun rememberAnnouncements(uid: String, teacher: Boolean = false): Pair<List<Announcement>, String?> {
@@ -79,5 +100,8 @@ private fun DocumentSnapshot.toAnnouncement(): Announcement? {
         teacherUid = getString("teacherUid"),
         linkKind = getString("linkKind"),
         linkId = getString("linkId"),
+        lessonId = getString("lessonId"),
+        due = getDate("due"),
+        scheduledFor = getDate("scheduledFor"),
     )
 }
