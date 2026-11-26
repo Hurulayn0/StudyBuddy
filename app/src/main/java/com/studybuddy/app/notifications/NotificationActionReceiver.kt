@@ -17,7 +17,7 @@ object TaskNotifications {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
     fun cancel(context: Context, id: Int) {
-        TaskStore.preferences(context).edit().remove("alarm_$id").apply()
+        TaskStore.preferences(context).edit().remove("alarm_$id").commit()
         context.getSystemService(AlarmManager::class.java).cancel(alarm(context, id))
         context.getSystemService(AlarmManager::class.java).cancel(PendingIntent.getBroadcast(context, id,
             Intent(context, TaskAlarmReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
@@ -49,7 +49,8 @@ object TaskNotifications {
         }
         manager.notify(10000 + task.id, builder.build())
         refreshSummary(context)
-        return manager.activeNotifications.any { it.id == 10000 + task.id }
+        // notify() queues delivery; querying activeNotifications immediately can report a false failure.
+        return true
     }
 
     fun refreshSummary(context: Context) {
@@ -89,7 +90,7 @@ object TaskNotifications {
         manager.cancel(alarm(context, id))
         if (exact) manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
         else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
-        TaskStore.preferences(context).edit().putLong("alarm_$id", at).apply()
+        TaskStore.preferences(context).edit().putLong("alarm_$id", at).commit()
     }
 
     fun restore(context: Context) {

@@ -1,0 +1,27 @@
+
+com.studybuddy.app.AnnouncementNavigationTest:
+com.studybuddy.app.AnnouncementNavigationTest:
+com.studybuddy.app.CourseManagementTest:
+com.studybuddy.app.CourseManagementTest:
+com.studybuddy.app.DeviceRegistrationSignOutTest:
+com.studybuddy.app.DeviceRegistrationSignOutTest:
+com.studybuddy.app.EmulatorWorkflowTest:
+com.studybuddy.app.EmulatorWorkflowTest:
+com.studybuddy.app.ExampleInstrumentedTest:.
+com.studybuddy.app.LinkedRecordValidationTest:.
+com.studybuddy.app.LivePushRegistrationTest:
+com.studybuddy.app.LivePushRegistrationTest:
+s_glBindAttribLocation: bind attrib 0 name position
+s_glBindAttribLocation: bind attrib 1 name color
+s_glBindAttribLocation: bind attrib 2 name localCoord
+com.studybuddy.app.PresentationNotificationTest:.
+com.studybuddy.app.ReminderLifecycleTest:..
+com.studybuddy.app.ReminderRecoveryTest:
+com.studybuddy.app.ReminderRecoveryTest:
+com.studybuddy.app.SnoozeDeliveryTest:
+com.studybuddy.app.SnoozeDeliveryTest:
+com.studybuddy.app.StudySessionServiceTest:.
+
+Time: 89.913
+
+OK (14 tests)

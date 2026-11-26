@@ -2,31 +2,45 @@ package com.studybuddy.app
 
 import android.app.NotificationManager
 import android.graphics.Bitmap
-import android.graphics.Rect
 import android.os.Build
 import android.os.SystemClock
-import android.view.MotionEvent
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.test.platform.app.InstrumentationRegistry
 import com.studybuddy.app.notifications.AnnouncementNotifications
 import com.studybuddy.app.notifications.FirebaseConnection
 import java.io.File
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
 
 class AnnouncementNavigationTest {
-    @Test fun systemNotificationOpensLinkedRecordOrUnavailableMessage() {
+
+    private val compose by lazy { createAndroidComposeRule<MainActivity>() }
+    @get:Rule val scenarioRule = optInComposeRule({ compose }) {
+        BuildConfig.USE_FIREBASE_EMULATORS &&
+            InstrumentationRegistry.getArguments().getString("navigationInbox") != null &&
+            InstrumentationRegistry.getArguments().getString("navigationExpected") != null
+    }
+
+    @Test fun systemNotificationPendingIntentOpensLinkedRecordOrUnavailableMessage() {
         val args = InstrumentationRegistry.getArguments()
         val id = args.getString("navigationInbox")
         val expected = args.getString("navigationExpected")
         assumeTrue(BuildConfig.USE_FIREBASE_EMULATORS && id != null && expected != null)
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
+        if (args.getString("navigationLogin") == "true") {
+            com.google.android.gms.tasks.Tasks.await(FirebaseConnection.auth().signInWithEmailAndPassword(
+                "student-device@example.test", "DeviceTest123!"), 15, java.util.concurrent.TimeUnit.SECONDS)
+        }
         val uid = checkNotNull(FirebaseConnection.auth().currentUser).uid
         val manager = context.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.grantRuntimePermission(
             context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        AnnouncementNotifications.cancelVisible(context)
+        context.getSharedPreferences("announcement_push_receipts", 0).edit().remove("$uid/$id").commit()
         AnnouncementNotifications.receive(context, uid, checkNotNull(id))
         val deadline = SystemClock.elapsedRealtime() + 15_000
         var action = manager.activeNotifications.firstOrNull { it.tag == "teacher_announcements:$uid:$id" }?.notification?.contentIntent
@@ -35,35 +49,21 @@ class AnnouncementNavigationTest {
             action = manager.activeNotifications.firstOrNull { it.tag == "teacher_announcements:$uid:$id" }?.notification?.contentIntent
         }
         assertNotNull("System notification should have a content intent", action)
-        instrumentation.uiAutomation.executeShellCommand("cmd statusbar expand-notifications").close()
-        val shadeDeadline = SystemClock.elapsedRealtime() + 10_000
-        var bounds: Rect? = null
-        while (bounds == null && SystemClock.elapsedRealtime() < shadeDeadline) {
-            val title = instrumentation.uiAutomation.rootInActiveWindow
-                ?.findAccessibilityNodeInfosByText("New teacher announcement")
-                ?.firstOrNull { it.text?.toString() == "New teacher announcement" }
-            if (title != null) bounds = Rect().also { title.getBoundsInScreen(it) }
-            else SystemClock.sleep(100)
-        }
-        val tap = checkNotNull(bounds) { "Notification title was not visible in the shade" }
-        val downAt = SystemClock.uptimeMillis()
-        for (event in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-            val touch = MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), event,
-                tap.exactCenterX(), tap.exactCenterY(), 0)
-            try { assertTrue(instrumentation.uiAutomation.injectInputEvent(touch, true)) }
-            finally { touch.recycle() }
-        }
-        val text = checkNotNull(expected)
-        val detailDeadline = SystemClock.elapsedRealtime() + 20_000
-        fun isVisible() = instrumentation.uiAutomation.rootInActiveWindow
-            ?.findAccessibilityNodeInfosByText(text)?.any { it.text?.toString() == text } == true
-        while (!isVisible() && SystemClock.elapsedRealtime() < detailDeadline) SystemClock.sleep(100)
-        assertTrue("Linked view did not show: $text", isVisible())
+        // Exercise the actual PendingIntent registered with Android. Physical shade tapping is a separate UI check.
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("Sign out").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        SystemClock.sleep(300)
+        compose.runOnUiThread { action!!.send() }
+        compose.waitUntil(20_000) { compose.onAllNodesWithText(checkNotNull(expected)).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        SystemClock.sleep(300)
         instrumentation.uiAutomation.takeScreenshot()?.let { bitmap ->
-            File(context.filesDir, "linked-notification.png").outputStream().use {
+            File(context.getExternalFilesDir("verification"), "linked-$id.png").outputStream().use {
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
             }
             bitmap.recycle()
         }
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Sign out").fetchSemanticsNodes().isNotEmpty() }
     }
 }

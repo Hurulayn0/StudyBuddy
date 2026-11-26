@@ -86,3 +86,6 @@ crashlytics-build.properties
 
 # Local Firebase verification screenshot
 /firebase-connection-proof.jpg
+
+# Temporary live test credentials (never commit)
+/verification/private/

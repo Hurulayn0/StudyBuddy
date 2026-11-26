@@ -68,7 +68,7 @@ fun DailyReminderCard() {
         p.edit().putBoolean("enabled", true).commit(); enabled = true
         DailyReminder.schedule(context); message = "You'll get a reminder every day at the selected time."
     }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) enable() else message = "Bildirim izni verilmedi." }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) enable() else message = "Notification permission was denied." }
     Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFBFF))) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {

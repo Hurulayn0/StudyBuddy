@@ -86,7 +86,7 @@ class LessonActivity : ComponentActivity() {
                         DropdownMenuItem(text = { Text("+ Add course") }, onClick = { courseMenu = false; addCourse = true })
                     }
                 }
-                if (addCourse) AlertDialog(onDismissRequest = { addCourse = false }, title = { Text("Yeni ders") }, text = {
+                if (addCourse) AlertDialog(onDismissRequest = { addCourse = false }, title = { Text("New course") }, text = {
                     OutlinedTextField(newCourse, { newCourse = it }, label = { Text("Course name") }, singleLine = true)
                 }, confirmButton = { TextButton(enabled = newCourse.isNotBlank(), onClick = {
                     CourseStore.add(context, newCourse); courses = CourseStore.all(context); course = newCourse.trim(); newCourse = ""; addCourse = false

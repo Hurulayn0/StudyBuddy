@@ -19,6 +19,13 @@ class SnoozeDeliveryTest {
         val context = instrumentation.targetContext
         val manager = context.getSystemService(NotificationManager::class.java)
         val alarms = context.getSystemService(AlarmManager::class.java)
+        if (Build.VERSION.SDK_INT >= 31) {
+            val descriptor = instrumentation.uiAutomation.executeShellCommand(
+                "appops set ${context.packageName} SCHEDULE_EXACT_ALARM allow")
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { it.readBytes() }
+            val permissionDeadline = SystemClock.elapsedRealtime() + 5000
+            while (!alarms.canScheduleExactAlarms() && SystemClock.elapsedRealtime() < permissionDeadline) SystemClock.sleep(100)
+        }
         assertTrue("Enable exact alarms on the test device", Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms())
         if (Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.grantRuntimePermission(
             context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
@@ -31,6 +38,8 @@ class SnoozeDeliveryTest {
         try {
             assertTrue(TaskStore.save(context, original + task))
             TaskNotifications.show(context, task)
+            val postDeadline = SystemClock.elapsedRealtime() + 5000
+            while (notification() == null && SystemClock.elapsedRealtime() < postDeadline) SystemClock.sleep(100)
             val first = checkNotNull(notification())
             val action = first.notification.actions.single { it.title.toString() == "Snooze 10 min" }
             val elapsedStart = SystemClock.elapsedRealtime()

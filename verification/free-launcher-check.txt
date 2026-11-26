@@ -1,0 +1,2 @@
+StudyBuddy FREE sender. Keep this window and the computer open. Ctrl+C stops it.
+READY: studybuddy-78253; no billing or deployment changes

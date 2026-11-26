@@ -85,7 +85,7 @@ private fun StudyBuddyApp() {
     var logoutError by remember { mutableStateOf(false) }
     fun signOut() {
         logoutError = false
-        if (auth != null) DeviceRegistration.signOut(context, auth) { success ->
+        if (auth != null) DeviceRegistration.signOut(context, auth, onPending = { logoutError = true }) { success ->
             logoutError = !success
             if (success) selectedRole = null
         }

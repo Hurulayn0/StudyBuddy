@@ -1,0 +1,69 @@
+{
+  "project": "studybuddy-78253",
+  "device": "emulator-5556",
+  "startedAt": "2026-11-26T19:21:37.413Z",
+  "scope": "Authenticated teacher draft/queue → local free sender → real FCM → Android device; no Cloud Function",
+  "cases": [
+    {
+      "label": "foreground",
+      "inboxId": "sbverify_7ad37cf361718c4f100fb39f_teacher_9462b0331500bd81222a",
+      "fcmMessage": "projects/studybuddy-78253/messages/0:1795720937535332%7446eb5df9fd7ecd",
+      "observationLatencyMs": 726,
+      "callback": true,
+      "activeCount": 1,
+      "receiptTime": 1795720937128,
+      "observedAt": "2026-11-26T19:22:20.857Z"
+    },
+    {
+      "label": "background",
+      "inboxId": "sbverify_7ad37cf361718c4f100fb39f_teacher_ad6180fd467e5eb10014",
+      "fcmMessage": "projects/studybuddy-78253/messages/0:1795720955378319%7446eb5df9fd7ecd",
+      "observationLatencyMs": 335,
+      "callback": true,
+      "activeCount": 1,
+      "receiptTime": 1795720954964,
+      "observedAt": "2026-11-26T19:22:38.329Z"
+    },
+    {
+      "label": "duplicate",
+      "inboxId": "sbverify_7ad37cf361718c4f100fb39f_teacher_ad6180fd467e5eb10014",
+      "fcmMessage": "projects/studybuddy-78253/messages/0:1795720959997186%7446eb5df9fd7ecd",
+      "observationLatencyMs": 1401,
+      "callback": true,
+      "activeCount": 1,
+      "receiptTime": 1795720954964,
+      "observedAt": "2026-11-26T19:22:40.814Z"
+    },
+    {
+      "label": "closed-process",
+      "inboxId": "sbverify_7ad37cf361718c4f100fb39f_teacher_5eaeca80135a249a4575",
+      "fcmMessage": "projects/studybuddy-78253/messages/0:1795720976528490%7446eb5df9fd7ecd",
+      "observationLatencyMs": 322,
+      "callback": true,
+      "activeCount": 1,
+      "receiptTime": 1795720976875,
+      "observedAt": "2026-11-26T19:22:59.443Z"
+    },
+    {
+      "label": "panel-tap",
+      "inboxId": "sbverify_7ad37cf361718c4f100fb39f_teacher_591d9b6e954482ff0170",
+      "fcmMessage": "projects/studybuddy-78253/messages/0:1795721011973703%7446eb5df9fd7ecd",
+      "observationLatencyMs": 357,
+      "callback": true,
+      "activeCount": 1,
+      "receiptTime": 1795721011507,
+      "observedAt": "2026-11-26T19:23:34.963Z"
+    }
+  ],
+  "cleanup": {
+    "deviceSignedOut": true,
+    "testAccountsAndDocumentsRemoved": true
+  },
+  "tokenDigest": "c9df655b6eba55ec",
+  "automaticDeviceRegistration": true,
+  "authenticatedTeacherQueue": true,
+  "processAbsentBeforeClosedSend": true,
+  "physicalPanelTapOpenedInboxRecord": true,
+  "transportPassed": true,
+  "finishedAt": "2026-11-26T19:24:12.343Z"
+}

@@ -41,13 +41,13 @@ internal object DeviceRegistration {
             .set(mapOf("token" to token, "updatedAt" to FieldValue.serverTimestamp()))
     }
 
-    fun signOut(context: Context, auth: FirebaseAuth, result: (Boolean) -> Unit) {
-        if (signingOut) return
+    fun signOut(context: Context, auth: FirebaseAuth, onPending: () -> Unit = {}, result: (Boolean) -> Unit) {
+        if (signingOut) { onPending(); return }
         val uid = auth.currentUser?.uid ?: return result(true)
         signingOut = true
         generation++
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
-        val timeout = Runnable { result(false) }
+        val timeout = Runnable { onPending() }
         handler.postDelayed(timeout, 8000)
         userDocument(uid).collection("devices").document(deviceId(context)).delete()
             .addOnCompleteListener { task ->

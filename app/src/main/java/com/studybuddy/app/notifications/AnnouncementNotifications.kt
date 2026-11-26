@@ -62,7 +62,7 @@ internal object AnnouncementNotifications {
         reminders(context).getLong(uri(uid, id).toString(), 0)
 
     fun cancelReminder(context: Context, uid: String, id: String) {
-        reminders(context).edit().remove(uri(uid, id).toString()).apply()
+        reminders(context).edit().remove(uri(uid, id).toString()).commit()
         context.getSystemService(AlarmManager::class.java).cancel(reminderIntent(context, uid, id))
         context.getSystemService(NotificationManager::class.java).cancel("$REMINDER:$uid:$id", NOTIFICATION_ID)
     }
@@ -78,7 +78,7 @@ internal object AnnouncementNotifications {
     }
 
     fun schedule(context: Context, uid: String, id: String, at: Long): Boolean {
-        reminders(context).edit().putLong(uri(uid, id).toString(), at).apply()
+        reminders(context).edit().putLong(uri(uid, id).toString(), at).commit()
         val alarms = context.getSystemService(AlarmManager::class.java)
         val pending = reminderIntent(context, uid, id)
         try {
@@ -97,7 +97,7 @@ internal object AnnouncementNotifications {
         val key = uri(uid, id).toString()
         val at = reminders(context).getLong(key, 0)
         if (at == 0L || at > System.currentTimeMillis()) return
-        reminders(context).edit().remove(key).apply()
+        reminders(context).edit().remove(key).commit()
         if (authorized(uid, id) && canNotify(context)) show(context, uid, id, REMINDER)
     }
 
@@ -108,11 +108,10 @@ internal object AnnouncementNotifications {
         .authority("announcement").appendPath(uid).appendPath(id).build()
 
     private fun show(context: Context, uid: String, id: String, channel: String) {
-        val open = PendingIntent.getActivity(
-            context, 0, Intent(context, PushInboxActivity::class.java).setData(uri(uid, id))
-                .putExtra("uid", uid).putExtra("announcement_id", id),
-            PendingIntent.FLAG_IMMUTABLE
-        )
+        val open = android.app.TaskStackBuilder.create(context).addNextIntentWithParentStack(
+            Intent(context, PushInboxActivity::class.java).setData(uri(uid, id))
+                .putExtra("uid", uid).putExtra("announcement_id", id)
+        ).getPendingIntent(0, PendingIntent.FLAG_IMMUTABLE)
         val push = channel == PUSH
         context.getSystemService(NotificationManager::class.java).notify(
             "$channel:$uid:$id", NOTIFICATION_ID,

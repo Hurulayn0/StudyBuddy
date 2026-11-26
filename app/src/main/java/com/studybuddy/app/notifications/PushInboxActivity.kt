@@ -53,15 +53,19 @@ class PushInboxActivity : ComponentActivity() {
 }
 
 @Composable
-private fun LinkedRecord(announcement: Announcement) {
-    val teacher = announcement.teacherUid ?: return
-    val id = announcement.linkId ?: return
+internal fun LinkedRecord(announcement: Announcement) {
+    if (announcement.linkKind == null && announcement.linkId == null) return
+    val teacher = announcement.teacherUid.orEmpty()
+    val id = announcement.linkId.orEmpty()
     val collection = when (announcement.linkKind) {
         "lesson" -> "lessons"
         "coursework" -> "coursework"
-        else -> return
+        else -> null
     }
-    if (teacher.isBlank() || '/' in teacher || id.isBlank() || '/' in id) return
+    if (collection == null || teacher.isBlank() || '/' in teacher || id.isBlank() || '/' in id) {
+        Text("This linked record is no longer available.")
+        return
+    }
     val ref = remember(teacher, collection, id) { userDocument(teacher).collection(collection).document(id) }
     var record by remember(ref) { mutableStateOf<com.google.firebase.firestore.DocumentSnapshot?>(null) }
     var unavailable by remember(ref) { mutableStateOf(false) }

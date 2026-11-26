@@ -1,3 +1,38 @@
+# StudyBuddy — güncel ekip devir notu
+
+26 Kasım 2026
+
+## Yapılanlar
+
+- Arkadaşın son main değişiklikleri a6f172b üzerinden alındı ve mevcut özellikler korundu.
+- Alarm kalıcılığı, uygulama açılışında hatırlatmaların geri kurulması, bildirim detayından Geri tuşu, bozuk/silinen bağlantı gösterimi ve çıkış zaman aşımı düzeltildi.
+- Görev ve duyuru alarmları gerçek yeniden başlatma sonrasında kontrol edildi; gerçek 10 dakikalık erteleme doğrulandı.
+- Firebase Spark planında kalındı; faturalandırma kapalı. Onayla yalnız Firestore kuralları ve coursework indeksi yayımlandı; indeks READY. Cloud Functions açılmadı.
+- Ücretsiz gönderici eklendi: Start-FreeSender.cmd → functions/local-sender.js. Öğretmenin kuyruğunu bilgisayardan 60 saniyede bir kontrol eder. Ortak delivery.js rol, ders/öğrenci yetkisi, işlem kilidi ve tekilleştirme kontrollerini korur. Yönetici anahtarı APK'ya eklenmedi.
+- Gerçek geçici öğretmen Auth oturumundan taslak/kuyruk yazımı → ücretsiz gönderici → FCM → öğrenci cihazı doğrulandı. Otomatik cihaz kaydı, ön/arka plan, süreç kapalı teslim, tekrar tekilleştirme ve sistem bildirimine dokunarak içeriği açma geçti. Öğretmen yazımları bu canlı testte mobil ekrana tıklamak yerine aynı yetkili REST işlemleriyle yapıldı. Geçici hesaplar ve belgeler temizlendi.
+- 10 JVM testi, debug APK/lint ve dört backend emülatör test grubu geçti. Son Android 14 koşusu: 6 geçti, 8 özel test atlandı; toplam 14 yöntem. Atlananlar PASS sayılmaz. Son npm audit: 0 açık.
+
+## Sende çalıştırma
+
+1. Git'ten main'i al ve Android Studio'da StudyBuddy klasörünü aç.
+2. Firebase proje erişiminle com.studybuddy.app için google-services.json dosyasını app/ altına koy. Bu dosya ve kimlik bilgileri Git'te değildir.
+3. Node.js 22+ kurulu olsun; functions klasöründe npm ci çalıştır. Firebase CLI kurulu ve bu projeye yetkili kendi hesabınla firebase login yapılmış olmalı.
+4. Proje kökünde Start-FreeSender.cmd'ye çift tıkla; pencereyi açık tut. Bilgisayar açık, internete bağlı ve uykuya geçmemiş olmalı. Kapalıyken mesajlar kuyrukta bekler; açılınca işlenir. Aynı kuyruk için bir gönderici yeterlidir.
+5. Normal Firebase APK'sını çalıştır; öğrenci cihazında bildirim iznini aç. Testlerde emülatör anlık görüntüsü eski APK'yı döndürebildiği için uygulama ve test APK'sını birlikte güncelle.
+
+## Kalanlar ve sınırlar
+
+- Android 17 toplu test paketi emülatörde bellek yetersizliğinden Android lowmemorykiller tarafından öldürülüyor; geçici 3 GB denemesinde de sürdü. Bu sürüm için tam test PASS denemez. Altı hedefli test önceki koşuda geçti; daha yeterli kaynaklı cihazda tüm paket yeniden çalıştırılmalı.
+- Gerçek iki cihazla öğretmen mobil arayüzünden son sunum provası yapılmalı; otomatik canlı test öğretmen yazılarını REST üzerinden yaptı.
+- Bilgisayar kapalıyken otomatik sunucu gönderimi bu ücretsiz kurulumun kapsamı dışında. Bu gereksinim kullanıcı tarafından kabul edildi; ücretli plan açılmamalı. Ücretsiz Firestore kotaları sınırsız değildir.
+- CallStyle gerçek uygun çağrı oturumu olmadan Android tarafından reddedilebilir; gerçek arama özelliği yok. Medya demosu da bildirim düzenini gösterir.
+- Kişisel görevler cihaz bazlıdır; hesaplar arası taşıma eklenmedi.
+
+FREE_SETUP_TR.md kullanım rehberi, FinalVerificationReport.md ayrıntılı sonuçlar ve verification/free-* seçilmiş kanıtlardır. Canlı test anahtarları/parolaları Git'e konmaz.
+
+<details>
+<summary>13 Kasım tarihli eski devir notu (güncel durum yukarıdadır)</summary>
+
 # StudyBuddy — ekip devir notu
 
 Güncelleme: 13 Kasım 2026. Repo: https://github.com/Hurulayn0/StudyBuddy
@@ -97,3 +132,5 @@ Son kontroller gerçek Firebase yapılandırmasıyla başarılıydı. Birim test
 ## Belgeler
 
 README.md, FIREBASE_SETUP_TR.md, SCHOOL_LESSON_FLOW_TR.md, NOTIFICATION_RESEARCH_TR.md ve NOTIFICATION_PRESENTATION_TR.md. Eski notlarda çalışma kronometresi ana ders sistemi gibi anlatılmışsa bu devir notundaki güncel kapsam esas alınmalı.
+
+</details>

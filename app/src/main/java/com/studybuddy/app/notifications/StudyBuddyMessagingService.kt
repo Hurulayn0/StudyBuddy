@@ -1,4 +1,4 @@
-﻿package com.studybuddy.app.notifications
+package com.studybuddy.app.notifications
 
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
@@ -10,6 +10,9 @@ class StudyBuddyMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         if (com.studybuddy.app.BuildConfig.USE_FIREBASE_EMULATORS) return
+        if (com.studybuddy.app.BuildConfig.DEBUG) {
+            android.util.Log.i("StudyBuddyFCM", "received messageId=${message.messageId}")
+        }
         val data = message.data
         if (data["type"] != "teacher_announcement") return
         val uid = data["recipientUid"] ?: return

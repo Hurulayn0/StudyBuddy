@@ -1,3 +1,177 @@
+# StudyBuddy – ücretsiz sürümün son durumu
+
+26 Kasım 2026 · studybuddy-78253 · Güncel ekip paylaşımı: HANDOFF_TR.md
+
+**Ücretsiz gerçek FCM akışı çalışıyor.** Kullanıcı bilgisayar açıkken çalışan göndericiyi ve ücretsiz Firestore kuralları/indeks dağıtımını açıkça onayladı. Kurallar yayımlandı, indeks READY. Dağıtım sonrasında billingEnabled=false; Cloud Functions API etkinleştirilmedi.
+
+Ücretli Functions yerine functions/local-sender.js, functions/delivery.js içindeki aynı rol/üyelik/teslim kodunu kullanır. Start-FreeSender.cmd kullanıcıya açık ve durdurulabilir bir gönderici başlatır. Bilgisayar kapalıyken kuyruk bekler, açıkken varsayılan 60 saniyede bir işlenir. Ücretsiz Firestore kotaları geçerlidir. Kullanım ve sınırlar FREE_SETUP_TR.md içindedir.
+
+Canlı testte geçici öğretmen gerçek Auth ile kurallara uygun taslak/kuyruk yazdı; yerel gönderici inbox oluşturdu ve gerçek FCM gönderdi. Otomatik cihaz kaydı, ön/arka plan, süreç kapalı teslim, tekrar tekilleştirme ve fiziksel bildirime dokunarak duyuru içeriği açma PASS. Bu çalışma öğretmen mobil ekranında tıklama yerine aynı yetkili yazıları REST üzerinden yaptı. Geçici iki hesap ve alt belgeleri temizlendi, oturum kapatıldı. Kanıt: verification/free-live-transport.json.
+
+Backend emülatör testlerinin dört grubu geçti; kuyruktan işleme, yeniden taramada tekrar göndermeme, aktif kilidi bekleme ve süresi dolan kilidi geri kazanma dahil. Güncel Google Auth API ile bağlantı kontrolü de geçti. functions bağımlılık denetimi 0 açık. Android uygulamasının önceki APK/JVM/lint doğrulamaları korunur.
+
+Android 17 toplu test sınırlaması sürüyor: eşleşen APK çiftinde ve geçici 3 GB RAM koşusunda Android lowmemorykiller test sürecini bellek yetersizliği nedeniyle SIGKILL ile kapattı. Bu bir PASS değildir. Hedefli altı test önceki koşuda geçmişti. Kanıtlar verification/free-api37-low-memory-evidence.txt ve free-api37-3gb-system.txt. Testteki atlanacak Compose kuralları artık tembel başlatılır; bu düzenleme bellek sınırlamasını çözmedi. Gerçek ücretsiz FCM akışı Android 14 üzerinde doğrulandı.
+
+Son Android 14 koşusu: 6 test geçti, 8 özel test atlandı (JUnit toplam 14 yöntem); gerçek bir dakikalık hatırlatma, doğrudan yanıt, bildirim stilleri ve çalışma servisi dahil. Kanıt verification/free-api34-matched-suite.txt. Son npm audit: 0 açık. Başlatıcı otomatik Node/CLI bulma kontrolü geçti; gönderici görünür kullanıcı penceresinde başlatıldı.
+
+Önceki ücretli dağıtım önerisi iptal edilmiştir; aşağıdaki raporlar tarihsel durumdur.
+
+<details>
+<summary>Önceki kontroller ve geliştirme geçmişi</summary>
+
+# StudyBuddy – son tamamlama kontrolü
+
+26 Kasım 2026 · Dal main · Canlı hedef studybuddy-78253
+
+**Tam teslim henüz tamamlanmadı.** Gerçek FCM taşıması doğrulandı; otomatik öğretmen gönderimi ve canlı yetkilendirme dağıtımı bekliyor. Blaze/faturalandırma değiştirilmedi, servis etkinleştirilmedi, canlı dağıtım ve GitHub push yapılmadı.
+
+## Yeni doğrulananlar
+
+- Google FCM HTTP v1 üzerinden yalnız geçici test hesabına gerçek mesaj gönderildi. Ön plan, arka plan, süreci kapalı uygulama ve tekrar mesaj senaryolarında gerçek onMessageReceived kaydı ve tek aktif sistem bildirimi doğrulandı. Ön planda heads-up ekran görüntüsü alındı. Bu, öğretmen Cloud Function tetikleyicisinin testi değildir.
+- Sistem bildirimine fiziksel dokunma PushInboxActivity ekranını açtı; canlı Firestore kuralları alt belgeleri reddettiğinden kayıt yüklenemedi. Otomatik cihaz kaydı da aynı nedenle başarısız. Uçtan uca canlı senaryo PASS değildir.
+- Geçici iki Auth hesabı ve yalnız onlara ait test belgeleri silindi; cihazdan çıkış yapıldı. Kimlik bilgileri/tokenlar rapora veya Git'e yazılmadı; verification/private/ yok sayılır.
+- Backend firebase-admin 14.5.1 ve firebase-functions 7.4.0 sürümlerine yükseltildi. Node 22 ile uyumlu database-compat 2.1.4 sabitlendi. npm audit: 0 açık. Güncel SDK ile Firestore yetkilendirme/üyelik/duyuru testlerinin üç grubu geçti; bu testlerde FCM taklittir.
+- Function kaynak ayarları minimum 0, maksimum 1 örnek, eşzamanlılık 10, bellek 256 MiB olarak hazırlandı. Bunlar harcama üst sınırı garantisi değildir.
+- Android test kitaplıkları JUnit 1.3.0 ve Espresso 3.7.0'a güncellendi. Debug APK, test APK, 10 JVM testi ve lint başarılı; lint hatası yok.
+- Android 14 standart koşu: 6 geçti, 7 özel test atlandı. Android 17 hedefli koşu: 6 test geçti (temel çalışma, bozuk bağlantı, bildirim gösterimi, iki hatırlatma yaşam döngüsü, çalışma servisi). Android 17 toplu koşu süreç çökmesiyle kesildi; tamamlanmış veya geçmiş sayılmaz. Özel Compose testleri dış kuralla erken atlanacak şekilde düzenlense de toplu çökme devam etti. Kök neden henüz belirlenmedi.
+
+## Kalan zorunlu işler
+
+1. Proje sahibinin açık Blaze ve canlı dağıtım onayı. Önceki devam talimatı bunu açıkça şart koşuyor. Mevcut faturalandırma kapalı ve Cloud Functions API etkin değil.
+2. Onaydan sonra repodaki Firestore kuralları, coursework indeksi ve deliverAnnouncement Function dağıtımı. Mevcut canlı kurallar yalnız users/{uid} kök belgesini okumaya izin veriyor; cihaz/inbox/ders alt koleksiyonları kapalı. Eski kurallar yedeklendi.
+3. Gerçek öğretmen arayüzünden öğrenci cihazına otomatik mesaj, otomatik cihaz kaydı, bildirimden kayıt açılışı ve yetkisiz erişim testlerinin yeniden yürütülmesi.
+4. Android 17 toplu test süreci çökmesinin çözülmesi veya desteklenen cihaz matrisinde açık sınırlama olarak değerlendirilmesi. Hedefli testlerin geçmesi tüm paketin geçtiği anlamına gelmez.
+
+Dağıtım kapsamı ve maliyet sınırları FirebaseDeploymentReview.md dosyasında. Onay gelmeden ücretli plan veya canlı dağıtım uygulanmadı.
+
+## Kanıtlar
+
+- verification/completion-live-transport.json ve completion-live-transport-log.txt
+- verification/completion-live-foreground.png ve completion-live-opened-detail.png
+- verification/completion-cloud-readiness.json ve completion-existing-live-firestore.rules
+- verification/completion-backend-final.txt ve completion-npm-audit.json
+- verification/completion-android-build.txt, completion-device-api34.txt
+- verification/completion-device-api37-targeted.txt (6 PASS), completion-device-api37-final.txt (toplu çökme)
+
+Yeniden çalıştırılabilir salt okunur kontrol: tests/firebase-readiness.cjs. Gerçek taşıma testi: tests/live-push-transport.cjs; yalnız ayrılmış emülatör ve geçici hesaplarla çalışır. FIREBASE_CLI_ROOT kurulu firebase-tools dizinini göstermelidir. Kesinti halinde --cleanup kullanılmalıdır. Bu test dağıtım veya faturalandırma değişikliği yapmaz.
+
+<details>
+<summary>Önceki yerel doğrulama raporu (tarihsel; yukarıdaki sonuçlar günceldir)</summary>
+
+# StudyBuddy – güncel geliştirme ve doğrulama raporu
+
+26 Kasım 2026 · Başlangıç commit’i: `a6f172b` · Dal: `main`
+
+**Tam teslim: HAYIR.** Yerel geliştirme ve cihaz doğrulamaları aşağıdadır. Canlı Firebase kuralları/Function dağıtımı ve gerçek öğretmen → öğrenci FCM teslimatı yapılmadı. Firebase planı değiştirilmedi. GitHub’a push veya force push yapılmadı.
+
+## Mevcut kod ve korunan çalışmalar
+
+GitHub’dan `3e29c76 → a6f172b` fast-forward ile alındı; aradaki `8a3bb53` de yerel geçmişe geldi. İlk çalışma ağacında takip edilen dosya değişikliği yoktu. Önceden bulunan Firebase ekran görüntüleri, `output/` ve `tmp/` korunmuştur.
+
+Bu sürümde öğretmen/öğrenci oturumu, ders üyeliği, gerçek ödev/sınav belgeleri, bağlı duyurular, öğretmen gönderim geçmişi, Firestore kuralları, FCM istemcisi, Functions gönderimi, yerel hatırlatmalar ve kronometre zaten bulunuyordu. Bunlar yeniden yazılmadı; kaynaklar incelendi ve aşağıdaki gerçek testlerle karşılaştırıldı. Önceki rapordaki PASS satırları bu oturumun kanıtı olarak otomatik kabul edilmedi.
+
+## Bulunan ve düzeltilen sorunlar
+
+1. **Alarm kalıcılığı:** `apply()` ile yazılan alarm zamanı, test işlemi hemen sonlandığında diske ulaşmayabiliyordu. Gerçek reboot öncesi görev listesi dosyada varken alarm anahtarının bulunmadığı ve sonrasında zamanın `0` okunduğu iki koşuyla görüldü. Kritik görev/duyuru planlama, iptal ve tüketim kayıtları `commit()` ile kalıcı hale getirildi.
+2. **Uygulama yeniden açılışı:** görev, duyuru ve günlük hatırlatmalar yeni uygulama süreci başlarken de geri kuruluyor. Yalnızca boot alıcısına bağlı kalınmıyor.
+3. **Bildirimden geri dönüş:** sistem bildirimine kayıtlı gerçek PendingIntent, manifestte tanımlanan ana ekranı içeren TaskStackBuilder kullanıyor. Detaydan Android Geri tuşuyla ana ekrana dönüş doğrulandı.
+4. **Bozuk bağlantı:** eksik öğretmen/ID, hatalı yol veya bilinmeyen bağlantı türü sessizce kaybolmak yerine açıklayıcı mesaj gösteriyor. Silinen ve yetkisiz kayıtlarda mevcut güvenli hata akışı korundu.
+5. **Çıkış zaman aşımı:** sekiz saniyelik bekleme uyarısı ayrı `onPending` geri çağrısı oldu. Çevrimdışı durumda oturum korunuyor; bağlantı gelince çıkış tamamlanma sonucu yalnız bir kez bildiriliyor.
+6. **Bildirim gönderim sonucu:** Android’in asenkron bildirim kuyruğu hemen sorgulanarak yanlış başarısızlık dönülmesi kaldırıldı. Başarı API kabulüdür; panel görünürlüğü ayrı doğrulanır.
+7. **Dil:** kalan “Yeni ders” ve bildirim izni reddi metinleri İngilizce yapıldı.
+8. **Test kararlılığı:** test cihazında tam alarm izni açıkça hazırlanıyor; asenkron bildirim ekleme/iptal işlemleri bekleniyor. Uzun ve veri hazırlayan testler açık parametrelerle çalışıyor.
+
+## Değişen dosyalar
+
+- Uygulama: `StudyBuddyApplication.kt`, `TaskAlarmReceiver.kt`, `MainActivity.kt`, `LessonActivity.kt`, `AndroidManifest.xml`.
+- Bildirimler: `AnnouncementNotifications.kt`, `PushInboxActivity.kt`, `DeviceRegistration.kt`, `NotificationActionReceiver.kt`, `DailyReminder.kt`.
+- Yeni Android testleri: `CourseManagementTest.kt`, `DeviceRegistrationSignOutTest.kt`, `EmulatorWorkflowTest.kt`, `LinkedRecordValidationTest.kt`, `ReminderLifecycleTest.kt`, `ReminderRecoveryTest.kt`, `StudySessionServiceTest.kt`.
+- Geliştirilen mevcut testler: `AnnouncementNavigationTest.kt`, `PresentationNotificationTest.kt`, `SnoozeDeliveryTest.kt`.
+- Yerel test verisi: `tests/seed-device-emulator.cjs`. Yalnız `demo-studybuddy` emülatörünü kabul eder; parolası gerçek hesap bilgisi değildir.
+- Belgeler: bu rapor ve `README.md`. Yeni kanıtlar `verification/current-*` ve `verification/*device*/` altındadır.
+
+`firestore.rules`, `functions/index.js` ve mevcut Firestore belge yolları değiştirilmedi. Önceki veriler otomatik dönüştürülmedi veya silinmedi.
+
+## Test ortamı ve yöntem
+
+- Gerçek Android Emulator: Pixel 2, Android 17 / API 37, **ADB `emulator-5554`**. Gerçek bir ve on dakikalık alarm koşuları bu cihazda yapıldı; bu oturumda açılan emülatör sonrasında kapatıldı.
+- Arayüz ve reboot: Pixel 3, Android 14 / API 34, **ADB `emulator-5556`**.
+- Firebase: yalnız yerel Auth, Firestore ve Functions; proje **`demo-studybuddy`**. Android test sürümü `-PstudybuddyFirebaseEmulators=true` ile oluşturuldu. Son normal APK bu bayrak olmadan derlendi.
+- Bu bilgisayarda eski Espresso sürümü Android 17’de `InputManager.getInstance` hatası verdi. Alarm testleri çalıştı; Compose arayüz testleri Android 14’te yapıldı. Android 17 arayüz uyumluluğu PASS değildir.
+- İlk panel tıklama otomasyonu, bildirim paneli ekran görüntüsünde görünür olmasına rağmen erişilebilirlik başlığını bulamadı. Son gezinme testi **Android’e kayıtlı gerçek bildirim PendingIntent’ini** çalıştırır. Fiziksel panel dokunması ayrıca NOT RUN’dır. Pencere yarışı ve eski Espresso odağı nedeniyle başarısız denemeler kanıt klasöründe saklandı; son test Android Geri tuşunu kullanır.
+
+## Güncel sonuçlar
+
+| Kontrol | Sonuç | Kanıt / kapsam |
+| --- | --- | --- |
+| Son normal `assembleDebug`, test APK derleme, `testDebugUnitTest`, `lintDebug` | PASS | [Son derleme](verification/current-final-build.txt). 10 birim testi, 0 lint hatası; 61 uyarı. |
+| `installDebug` | PASS | Gradle ile Android 17’ye kuruldu; final normal APK Android 14’e `adb install -r` ile veriler silinmeden kuruldu. |
+| `connectedDebugAndroidTest` | PASS, ara sürüm | Gerçek 10 dakika argümanıyla Gradle koşusu 12 dakikada geçti. [Koşu](verification/current-gradle-retry.txt). Son kalıcılık değişiklikleri bu koşudan sonra yapıldı. |
+| Son normal Android doğrudan instrumentation | PASS | [Son koşu](verification/current-final-instrumentation-retry.txt). 13 yöntem içinde 6 başarılı, 7 opt-in atlandı; 0 başarısız. Özel akışlar ayrı koşularda sınandı. |
+| Firestore kuralları ve teslimat | PASS | [Yerel sonuç](verification/current-firestore.txt): ders üyeliği, öğretmen izolasyonu, rol yükseltme engeli, filtreli öğrenci sorguları, alıcılar, tekrar teslim, cihaz temizliği ve silinen bağlantı. FCM taklit edildi. |
+| Hedef Node 22 ile backend tekrar kontrolü | PASS | [Node 22](verification/current-firestore-node22.txt). |
+| Öğretmen/öğrenci giriş, yanlış parola ve rol ekranları | PASS, yerel | [UI koşusu](verification/current-workflow-fixed-scroll.txt). Canlı Auth hesaplarıyla yapılmış test değildir. |
+| Ders bazında öğrenci ekleme, çıkarma ve yeniden atama | PASS | [Ders yönetimi](verification/current-course-management.txt), [sunucu üyeliği](verification/current-course-membership.json). Başka öğretmen ve atanmamış öğrenci kurallarda reddedildi. |
+| Ders oluşturma, oda düzenleme ve silme | PASS | Android UI’da geçici ders oluşturuldu, B201 → B202 değişti ve silindi; mevcut ders korundu. [Koşu](verification/current-course-management.txt). |
+| Gerçek ödev/sınav oluşturma ve öğrencide görünme | PASS, yerel | Android öğretmen ekranından iki kayıt oluşturuldu. [Öğrenci ekranı](verification/device/student-coursework.png). |
+| Otomatik Functions tetiklenmesi → öğrenci gelen kutusu | PASS, yerel | Öğretmen Android’den gönderdi; yerel Function otomatik çalıştı. [UI](verification/current-workflow-fixed-scroll.txt), [Functions](verification/current-firebase-services.txt). Bu gerçek FCM değildir. |
+| Ders/ödev/sınav/genel duyuru ve silinmiş/bozuk kayda gezinme | PASS, PendingIntent | `current-navigation-pendingintent-course/assignment/exam/deleted.txt` ve `current-navigation-final-general/malformed.txt`. Altı senaryo ve Geri dönüş. [Örnek detay](verification/device/student-linked-course.png). |
+| Pending / Partial / Sent / Failed etiketleri | PASS, birim / emülatör | Dört birim testi ve backend taklitleri. Öğretmen Android ekranında Partial gözlendi. Gerçek Sent/Failed cihaz teslimatı sonucu değildir. |
+| Gerçek bir dakikalık alarm, tek bildirim, tekrar alıcısının etkisiz kalması | PASS, önceki cihaz koşusu | [Zaman kaydı](verification/current-alarm-times.txt). Son sürümde aynı akış son normal regresyon koşusunda yeniden geçti. |
+| Tamamla, iptal ve grup özeti kaldırılması | PASS | İlk final denemesi bildirim iptalini erken okudu; test artık Android’in gerçek kaldırma işlemini bekler. |
+| Gerçek on dakika erteleme | PASS, bu oturumun erken sürümü | Gerçek 600.000 ms bekleme; tek aktif bildirim, bekleyen kayıt yok. Aşağıdaki zaman tablosu. Sonraki kalıcılık değişikliğinden sonra on dakikalık koşu tekrarlanmadı; son bir dakikalık ve gerçek reboot regresyonu bu değişikliği kapsar. |
+| Reboot: görev VE duyuru alarmının otomatik geri kurulması | PASS | Uygulama açılmadan Android etkin alarm listesinde iki kayıt görüldü. [Etkin alarmlar](verification/current-boot-delayed-alarms.txt), [gözlem](verification/current-boot-delayed-observation.txt), [kalıcılık](verification/current-boot-delayed-verify.txt). |
+| Saat dilimi ve sistem saati değişikliği | PASS, planlama | Gerçek saat dilimi değiştirildi ve geri alındı; saat geçici 60 saniye ilerletilip geri getirildi. Hedef zaman değişmedi. [Saat](verification/current-time-change.txt), [saat dilimi](verification/current-recovery-timezone.txt). Her zaman değişikliğinde ayrıca bildirimin çalması beklenmedi. |
+| Kronometre / Foreground Service | PASS | Arka planda süre ilerledi; Pause/Resume/Stop PendingIntent’leri işledi ve durunca bildirim kalktı. [Cihaz regresyonu](verification/current-device-regressions.txt). |
+| Çevrimdışı çıkış ve tekrar bağlantı | PASS, yerel | Sekiz saniyelik pending uyarısı bir kez, tamamlanma sıfır; ağ dönünce tamamlanma bir kez ve oturum kapalı. [Regresyon](verification/current-device-regressions.txt). |
+| Canlı öğretmen → öğrenci FCM, ön/arka plan ve fiziksel cihaz | BLOCKED / NOT RUN | Canlı dağıtım ve proje sahibi adımları yapılmadı. |
+| Android Studio Gradle Sync | NOT RUN | Gradle CLI derlemesi başarılıdır; IDE Sync ayrıca gözlenmedi. |
+
+Reboot testinin ilk kısa gözlemlerinde Android’in gecikmeli boot yayını beklenmeden kontrol bitmişti. Son gerçek koşuda `sys.boot_completed` sonrası yaklaşık **31.197 ms** gözlemle iki etkin alarm görüldü; bu gerçek beklemedir, sentetik boot yayını değildir. Her iki aşamadaki opt-in testte bir yöntem çalışır, diğer yöntem atlanır; “OK (2 tests)” iki bağımsız PASS anlamına gelmez.
+
+### Alarm zamanı kanıtı – 26 Kasım 2026, Türkiye saati (+03:00)
+
+| Senaryo | Planlanan | Gerçek bildirim postTime | Fark |
+| --- | --- | --- | --- |
+| Bir dakika | 20:41:28.270 | 20:41:28.280 | +10 ms |
+| On dakika erteleme; aksiyon 20:41:29.649 | 20:51:29.653 | 20:51:29.689 | +36 ms |
+
+[Ham zamanlar](verification/current-alarm-times.txt). On dakikalık test Android aktif bildirim koleksiyonunu doğruladı; o koşuda `shadeVisible=false` olduğundan panel ekran görüntüsü başarı kanıtı sayılmadı.
+
+## Bildirim türleri
+
+| Tür | Kod | Bu oturumdaki doğrulama |
+| --- | --- | --- |
+| Basic | Var | PASS; Android kaydı ve panel görüntüsü. |
+| Local | Var | PASS; gerçek zamanlı alarm. |
+| FCM Push | Var | BLOCKED; canlı teslimat yok. |
+| Heads-up | Yüksek önem kanalı | Görsel heads-up tekrar gözlenmedi: NOT RUN. |
+| Ongoing / Foreground Service | Var | PASS; gerçek servis yaşam döngüsü ve ongoing bayrağı. |
+| BigTextStyle / InboxStyle / Grouped / Group Summary | Var | PASS; son ReminderLifecycleTest gerçek Android şablonları, grup anahtarı, özet bayrağı ve satırları doğruladı. |
+| Action Buttons | Var | PASS; Complete, Snooze, Pause, Resume, Stop alıcıları. Panelde her düğmeye fiziksel dokunma ayrı test değildir. |
+| Direct Reply | Var | PASS; gerçek RemoteInput verisi alıcıda işlendi, yanıt metni yeni bildirime yazıldı. |
+| BigPictureStyle | Var | PASS; [genişletilmiş panel](verification/device-final/presentation-Big-picture.png). |
+| RemoteViews | Var | PASS; [özel yerleşim](verification/device-final/presentation-Custom-layout.png). |
+| Progress | Var | PASS; [3/5 çubuk](verification/device-final/presentation-Progress.png). |
+| MediaStyle | Demo | PASS, yalnız yerleşim; [panel](verification/device-final/presentation-Media-style.png). Müzik oynatmaz. |
+| CallStyle | Demo | BLOCKED; Android uygun çağrı oturumu olmadan reddetti. Gerçek çağrı altyapısı yok; başarı yazılmadı. |
+
+## Kalan teslim adımları ve sınırlar
+
+1. Proje sahibi canlı `studybuddy-78253` için Auth kullanıcı/rollerini, karşılıklı öğretmen–öğrenci kayıtlarını, ders üyeliklerini ve mevcut dizinleri doğrulamalı. Blaze durumu bu oturumda kontrol edilmedi.
+2. Açık onaydan sonra kurallar/dizinler ve Cloud Function yayımlanmalı. FCM HTTP v1 ve çalışma zamanı kimliği izinleri kontrol edilmeli. Bu oturumda bu işlemler yapılmadı.
+3. Sonra iki gerçek hesap/cihazla foreground/background/kapalı uygulama, token yenileme, hesap değişimi, gerçek push, heads-up ve panel dokunması test edilmeli. Sent etiketi FCM kabulünü belirtir; telefon ekranını garanti etmez.
+4. Node bağımlılık denetimi **9 moderate, 0 high, 0 critical** bildirdi. Önerilen kök SDK güncellemeleri major sürüm değiştiriyor; otomatik `audit fix --force` uygulanmadı. [Denetim](verification/current-npm-audit.json).
+5. Kişisel görev listesi mevcut tasarımda cihazın yerel `TaskStore` listesinde tutuluyor; hesap başına yerel veri ayrımı eklenmedi. Eski yerel veriler otomatik Firestore’a taşınmadı.
+6. Android 17’de eski Espresso uyumsuzluğu, çoklu ekran boyutu, izin reddi ve bütün çevrimdışı ekran hata durumları ayrıca ele alınmalı. Bu oturum tüm cihaz/işletim sistemi kombinasyonları için teslim garantisi değildir.
+
+APK: `app/build/outputs/apk/debug/app-debug.apk` (normal debug, `USE_FIREBASE_EMULATORS=false`). [APK kimliği](verification/current-apk.txt). Son kurulum ve soğuk açılış başarılı: [başlatma](verification/current-final-launch.txt). Değişiklikler çalışma ağacındadır; commit/push yapılmamıştır. Aşağıdaki rapor önceki geliştiricinin tarihsel kaydı olarak korunmuştur; güncel sonuçlarla karıştırılmamalıdır.
+
+---
+
+<details>
+<summary>Önceki geliştiricinin arşiv raporu</summary>
+
 # StudyBuddy son doğrulama raporu
 
 26 Kasım 2026 · `main` · Android Emulator, Android 16 / API 36 · Firebase `demo-studybuddy`
@@ -124,3 +298,9 @@ Instrumentation, uygulama koduyla gönderilen bildirimin gerçek Android `Notifi
 Canlı ortamda Email/Password sağlayıcısını, ayrı Teacher ve Student test kullanıcılarını, rol belgelerini, FCM HTTP v1 API'sini ve çalışma zamanı servis hesabının izinlerini kontrol et. Firestore kuralları ile `deliverAnnouncement` işlevinin dağıtımı için proje sahibi onayı gerekli. Functions dağıtımı için Firebase Blaze gerekir. Dağıtım sonrası iki test hesabıyla ön plan, arka plan, sistem paneli, bildirime dokunma ve FCM kabulünü ayrı ayrı izle. [Firebase dağıtım belgeleri](https://firebase.google.com/docs/functions/get-started)
 
 Android 14 ve sonrasında tam alarm özel erişimi yeni kurulumlarda varsayılan olarak kapalı olabilir. Yaklaşık alarm gecikebilir. Bildirim teslimini seçilen saniyeye kadar garanti eden bir cihaz testi yapılmadı. [Android tam alarm belgeleri](https://developer.android.com/about/versions/14/changes/schedule-exact-alarms)
+
+</details>
+
+</details>
+
+</details>

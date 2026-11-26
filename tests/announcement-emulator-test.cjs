@@ -255,5 +255,17 @@ async function main() {
   assert.equal((await linkedInbox("student", "c".repeat(20)).get()).exists, true);
   assert.equal((await request("student", "/users/teacher/coursework/exam")).status, 403);
   console.log("PASS: Linked delivery excludes unassigned students, failed history counts, and retained inbox after record removal");
+  const { drainTeacher } = require('../functions/local-sender');
+  const queuedRef = teacher.collection('announcements').doc('f'.repeat(20));
+  await queuedRef.set({title:'Free sender',body:'Recover queued work after startup',type:'general',status:'queued',sentAt:new Date(),targets:['student']});
+  assert.equal(await drainTeacher(await teacher.get()), 1);
+  assert.equal((await queuedRef.get()).get('status'),'delivered');
+  assert.equal((await student.collection('inbox').doc('teacher_'+'f'.repeat(20)).get()).exists,true);
+  assert.equal(await drainTeacher(await teacher.get()),0);
+  await queuedRef.update({status:'queued',leaseUntil:Date.now()+60000});
+  assert.equal(await drainTeacher(await teacher.get()),0);
+  await queuedRef.update({leaseUntil:Date.now()-1});
+  assert.equal(await drainTeacher(await teacher.get()),1);
+  console.log('PASS: Free worker drains queued work, skips active leases, recovers expired leases and avoids replay');
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });
