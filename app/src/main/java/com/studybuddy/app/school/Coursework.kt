@@ -10,6 +10,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.google.android.gms.tasks.Tasks
+import com.google.firebase.firestore.MetadataChanges
+import com.studybuddy.app.notifications.FirebaseConnection
 import com.studybuddy.app.notifications.userDocument
 import com.studybuddy.app.notifications.TeacherAnnouncementComposer
 import com.studybuddy.app.notifications.TeacherNotificationHistory
@@ -24,23 +27,59 @@ internal data class DirectoryStudent(val id: String, val name: String, val email
 }
 
 @Composable
-internal fun rememberTeacherStudents(uid: String): Pair<List<DirectoryStudent>, String?> {
+internal fun rememberTeacherStudents(uid: String, enrolledOnly: Boolean = false): Pair<List<DirectoryStudent>, String?> {
     var students by remember(uid) { mutableStateOf(emptyList<DirectoryStudent>()) }
     var message by remember(uid) { mutableStateOf<String?>("Loading students...") }
-    DisposableEffect(uid) {
-        val listener = userDocument(uid).addSnapshotListener { snapshot, error ->
-            val directory = snapshot?.get("studentDirectory") as? Map<*, *>
+    var enrolled by remember(uid, enrolledOnly) { mutableStateOf<Set<String>?>(null) }
+    var enrollmentError by remember(uid, enrolledOnly) { mutableStateOf(false) }
+    DisposableEffect(uid, enrolledOnly) {
+        val enrollmentListener = if (enrolledOnly) userDocument(uid).collection("students")
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+                enrollmentError = error != null
+                if (snapshot?.metadata?.isFromCache == false) enrolled = snapshot.documents.map { it.id }.toSet()
+            } else null
+        val listener = FirebaseConnection.firestore().document("directories/students")
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+            if (snapshot?.metadata?.isFromCache == true && error == null) return@addSnapshotListener
+            val directory = snapshot?.get("members") as? Map<*, *>
             students = directory.orEmpty().mapNotNull { (key, value) ->
                 val id = key as? String ?: return@mapNotNull null
                 val profile = value as? Map<*, *> ?: return@mapNotNull null
                 DirectoryStudent(id, profile["name"] as? String ?: "", profile["email"] as? String ?: "")
             }.sortedBy { it.label.lowercase() }
-            message = if (error != null) "Couldn't load students." else null
+            message = if (error != null || directory == null) "Student directory unavailable. Contact your administrator." else null
         }
-        onDispose { listener.remove() }
+        onDispose {
+            listener.remove()
+            enrollmentListener?.remove()
+        }
     }
-    return students to message
+    if (!enrolledOnly) return students to message
+    val links = enrolled
+    return students.filter { links?.contains(it.id) == true } to (message ?: when {
+        enrollmentError -> "Couldn't load student assignments."
+        links == null -> "Loading student assignments..."
+        else -> null
+    })
 }
+
+private fun assignLessonStudents(uid: String, lesson: com.google.firebase.firestore.DocumentReference,
+                                 members: List<String>, added: List<String>) =
+    added.chunked(10).fold(Tasks.forResult<Void>(null)) { pending, batch ->
+        pending.onSuccessTask {
+            Tasks.whenAll(batch.map { student ->
+                val roster = userDocument(uid).collection("students").document(student)
+                val discovery = userDocument(student).collection("teachers").document(uid)
+                lesson.firestore.runTransaction { transaction ->
+                    if (!transaction.get(roster).exists()) {
+                        transaction.set(roster, mapOf("lessonAssignment" to true))
+                        transaction.set(discovery, emptyMap<String, Any>())
+                    }
+                    Unit
+                }
+            })
+        }
+    }.onSuccessTask { lesson.update("students", members) }
 
 @Composable
 internal fun StudentChecklist(students: List<DirectoryStudent>, selected: Set<String>, enabled: Boolean,
@@ -98,7 +137,7 @@ internal fun LessonEnrollees(uid: String, lessonId: String): List<DirectoryStude
         title = { Text("Select Students") },
         text = {
             Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                if (roster.isEmpty()) Text("No students have been made available to your account.")
+                if (roster.isEmpty()) Text("No active student profiles are in the directory.")
                 StudentChecklist(roster, selected, !saving) { selected = it }
                 error?.let { Text(it) }
             }
@@ -106,7 +145,8 @@ internal fun LessonEnrollees(uid: String, lessonId: String): List<DirectoryStude
         confirmButton = {
             TextButton(enabled = !saving && directoryMessage == null && selected.size <= 200, onClick = {
                 saving = true
-                lesson.update("students", roster.filter { it.id in selected }.map { it.id }).addOnCompleteListener {
+                val next = roster.filter { it.id in selected }.map { it.id }
+                assignLessonStudents(uid, lesson, next, next.filterNot { it in members }).addOnCompleteListener {
                     saving = false
                     if (it.isSuccessful) open = false else error = "Couldn't save lesson assignments."
                 }

@@ -1,5 +1,6 @@
-param([string]$FirebaseCliRoot, [switch]$CheckOnly)
+param([string]$FirebaseCliRoot, [switch]$CheckOnly, [switch]$SyncDirectoryOnly)
 $ErrorActionPreference = 'Stop'
+if ($CheckOnly -and $SyncDirectoryOnly) { throw 'Choose one sender mode.' }
 Set-Location -LiteralPath $PSScriptRoot
 $nodeCommand = Get-Command node -ErrorAction SilentlyContinue
 $senderNode = if ($nodeCommand) { $nodeCommand.Source } else {
@@ -23,6 +24,7 @@ if (-not $FirebaseCliRoot) { throw 'Install Firebase CLI and run firebase login 
 $env:FIREBASE_CLI_ROOT = $FirebaseCliRoot
 $env:GCLOUD_PROJECT = 'studybuddy-78253'
 Remove-Item Env:FIRESTORE_EMULATOR_HOST -ErrorAction SilentlyContinue
+Remove-Item Env:FIREBASE_AUTH_EMULATOR_HOST -ErrorAction SilentlyContinue
 Remove-Item Env:FUNCTIONS_EMULATOR -ErrorAction SilentlyContinue
 Remove-Item Env:SENDER_TEACHER_UID -ErrorAction SilentlyContinue
 Write-Host 'StudyBuddy FREE sender. Keep this window and the computer open. Ctrl+C stops it.'
@@ -32,5 +34,6 @@ if ((& $senderNode -p "process.allowedNodeEnvironmentFlags.has('--use-system-ca'
 }
 $senderArgs += 'functions/local-sender.js'
 if ($CheckOnly) { $senderArgs += '--check' }
+if ($SyncDirectoryOnly) { $senderArgs += '--sync-directory' }
 & $senderNode @senderArgs
 if ($LASTEXITCODE -ne 0) { throw 'Sender stopped with an error. Check Firebase login and internet access.' }

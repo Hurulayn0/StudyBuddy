@@ -17,5 +17,7 @@
       ]
     }
   ],
-  "fieldOverrides": []
+  "fieldOverrides": [
+    { "collectionGroup": "directories", "fieldPath": "members", "indexes": [] }
+  ]
 }

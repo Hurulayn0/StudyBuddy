@@ -333,5 +333,62 @@ async function main() {
   assert.equal(await drainTeacher(await teacher.get()), 0);
   console.log("PASS: Future send held, due send processed once (FCM mocked)");
   console.log('PASS: Free worker drains queued work, skips active leases, recovers expired leases and avoids replay');
+  if (process.env.FIREBASE_AUTH_EMULATOR_HOST) {
+    const auth = rootRequire("firebase-admin/auth").getAuth();
+    const { syncStudentDirectory } = require("../functions/student-directory");
+    const directoryRef = db.doc("directories/students");
+    await auth.createUser({ uid: "student", email: "student@example.test", displayName: "Current Student" });
+    await auth.createUser({ uid: "teacher", email: "teacher@example.test", displayName: "Teacher" });
+    await auth.createUser({ uid: "unclassified", email: "unclassified@example.test" });
+    await syncStudentDirectory(db, auth);
+    assert.deepEqual((await directoryRef.get()).get("members"), {
+      student: { name: "Current Student", email: "student@example.test" },
+    });
+    const directoryTime = (await directoryRef.get()).updateTime;
+    await syncStudentDirectory(db, auth);
+    assert.ok(directoryTime.isEqual((await directoryRef.get()).updateTime));
+    assert.equal((await request("teacher", "/directories/students")).status, 200);
+    assert.equal((await request("otherTeacher", "/directories/students")).status, 200);
+    assert.equal((await request("student", "/directories/students")).status, 403);
+    assert.equal((await request(null, "/directories/students")).status, 403);
+    await commit("teacher", [{ delete: doc("directories/students") }], 403);
+
+    const newcomer = "newStudent";
+    await auth.createUser({ uid: newcomer, email: "new@example.test" });
+    await db.doc("users/" + newcomer).set({ role: "student", name: "New Student" });
+    await syncStudentDirectory(db, auth);
+    assert.deepEqual((await directoryRef.get()).get("members")[newcomer], {
+      name: "New Student", email: "new@example.test",
+    });
+    const newEnrollment = [
+      { update: { name: doc("users/teacher/students/" + newcomer), fields: { lessonAssignment: { booleanValue: true } } } },
+      { update: { name: doc("users/" + newcomer + "/teachers/teacher"), fields: {} } },
+    ];
+    await commit("teacher", newEnrollment.slice(0, 1), 403);
+    await commit("student", newEnrollment, 403);
+    await commit("teacher", newEnrollment, 200);
+    const lessonPath = "/users/teacher/lessons/lesson";
+    assert.equal((await request(newcomer, lessonPath)).status, 403);
+    await commit("teacher", [{
+      update: { name: doc(lessonPath.substring(1)), fields: { students: strings("student", newcomer) } },
+      updateMask: { fieldPaths: ["students"] },
+    }], 200);
+    assert.equal((await request(newcomer, lessonPath)).status, 200);
+    assert.equal((await request(newcomer, "/users/" + newcomer + "/teachers")).status, 200);
+    const recipientsInbox = db.collection("users").doc(newcomer).collection("inbox");
+    for (const [id, targeting] of [["i".repeat(20), { targets: [newcomer] }], ["j".repeat(20), {}]]) {
+      await teacher.collection("announcements").doc(id).set({
+        title: "Directory delivery", body: "Regression check", type: "general",
+        status: "queued", sentAt: new Date(), ...targeting,
+      });
+      assert.equal(await drainTeacher(await teacher.get()), 1);
+      assert.equal((await recipientsInbox.doc("teacher_" + id).get()).exists, !!targeting.targets);
+    }
+    await auth.updateUser(newcomer, { disabled: true });
+    await syncStudentDirectory(db, auth);
+    assert.equal(Object.hasOwn((await directoryRef.get()).get("members"), newcomer), false);
+    assert.equal((await request(newcomer, lessonPath)).status, 403);
+    console.log("PASS: Auth directory sync, teacher-only access, new students, lesson assignment and revoked access");
+  }
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

@@ -1,4 +1,27 @@
-# StudyBuddy – canlı FCM test hazırlığı
+# StudyBuddy – otomatik öğrenci dizini
+
+27 Kasım 2026 · `studybuddy-78253`
+
+**Canlı ortama uygulanmadı.** Salt okunur kontrolde canlı `directories/students` belgesi 404, Auth listeleme çağrısı 200 döndürdü. Hiçbir canlı öğretmen profilinde eski `studentDirectory` alanı yoktu. Canlı Firestore kuralları yeni dizin yolunu içermiyor.
+
+Önceki Android sürümü yalnız oturumdaki öğretmenin `users/{uid}.studentDirectory` alanını dinliyordu. Bu alan, elle hazırlanması planlanan öğretmene özel eşleşme listesiydi. Firebase Authentication hesabı oluşturulunca bu alanı besleyen bir senkronizasyon yoktu. Öğrenci listesi artık öğretmene açık `directories/students` belgesini dinliyor. İstemciler dizine yazamıyor. Dizin yalnız öğrenci kimliğine karşılık gelen ad ve e-posta bilgilerini içeriyor.
+
+Spark masaüstü göndericisi başlangıçta ve varsayılan koşuda yaklaşık beş dakikada bir, aktif Auth hesaplarını sunucu yönetimli `users/{uid}.role = "student"` kayıtlarıyla eşleştiriyor. Yeni öğrenciler rol kaydı hazır olduktan sonraki başarılı taramada görünür. Android'in mevcut giriş akışı hesap ve yetkili rol kaydı bekler. Auth'ta veya profilde ad yoksa `Student` etiketi kullanılır. E-posta verisi Auth'tan gelir ve yalnız varsa gösterilir.
+
+Ders atamasında eksik karşılıklı keşif bağlantıları oluşturulur. Öğrenci erişimi dersin üye listesine bağlı kalır. Öğretmenin duyuru seçicisi mevcut eşleşme kapsamını kullanır. Yeni ders bağlantıları eski hedefsiz duyuruların alıcılarını genişletmez. Ders ve duyuru başına 200 kişi sınırı korunur. Dizin tek Firestore belgesidir. Boyut bütçesi aşılırsa son başarılı dizin korunur ve gönderici hata bildirir.
+
+Onaydan sonra kurallar ve indeksler yayımlanmalı, `Start-FreeSender.ps1 -SyncDirectoryOnly` ile ilk dizin oluşturulmalı ve güncel APK kullanılmalı. Yeni kayıtlara düzenli yansıması için masaüstü göndericisi normal modda açık kalmalı. Bu oturumda canlı dizine yazılmadı, canlı FCM test edilmedi, deployment veya GitHub push yapılmadı.
+
+| Kontrol | Sonuç |
+| --- | --- |
+| Android APK ve test APK derlemesi, 10 birim testi ve lint | PASS · 0 lint hatası, 61 uyarı |
+| Auth ve Firestore emülatör paketleri | PASS · 8 grup. Yeni öğrenci, güncellemesiz yeniden tarama, dizin yetkileri, derse atama, devre dışı bırakma ve eski duyuru alıcı kapsamı doğrulandı. FCM taklit edildi. |
+| Android emülatöründe öğretmen ve öğrenci akışı | PASS · E-posta araması, tekli seçim, Select All/Deselect All, kayıt, ders geçmişi ve öğrenci gelen kutusu. Daha önce eşleşmesi olmayan ikinci öğrencinin derse ve iki yönlü keşif bağlantısına eklendiği Firestore Emulator üzerinden doğrulandı. |
+| Gerçek Firebase dizin yazımı ve canlı FCM | NOT RUN |
+
+Yerel kanıtlar: `verification/directory-firebase-emulator.txt` ve `verification/directory-android-emulator.txt`.
+
+## Önceki canlı FCM test hazırlığı
 
 27 Kasım 2026 · `studybuddy-78253`
 

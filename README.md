@@ -2,7 +2,7 @@
 
 ## Teacher directory, lesson history and Spark delivery
 
-Open **Teacher Home → Manage lessons → Select Students** to search the assigned directory by name or email, select individual students or use **Select All**, and save the lesson membership. Uncheck a student and save to remove them from the lesson. Teacher Home supports **All Students**, **Students in Selected Lesson**, and **Selected Students**. Linking a lesson or coursework limits the selectable audience to that record's eligible students. The count is shown before submission.
+Open **Teacher Home → Manage lessons → Select Students** to search all active student profiles by name or email, select individual students or use **Select All**, and save lesson membership. Uncheck a student and save to remove them from the lesson. Teacher Home announcement audiences remain scoped to the teacher's roster and any linked lesson or coursework. The count is shown before submission.
 
 From Lesson Management, use **New assignment**, **New exam**, or **New announcement**. The lesson shows coursework, announcements, and notification history as they update. Editing or deleting coursework leaves its sent announcement and student inbox history available. Newly created coursework and its notification share an ID and are committed together.
 
@@ -11,12 +11,14 @@ From Lesson Management, use **New assignment**, **New exam**, or **New announcem
 ### Firebase Console setup after approval
 
 1. Keep the existing Spark project. In Authentication, verify Email/Password is enabled and the intended users exist. In Firestore, verify that their `users/{uid}` documents have the correct administrator-assigned `role`.
-2. For each teacher, populate `users/{teacherUid}.studentDirectory` as a Firestore map keyed by authorized student UID. Each value is a map with `name` and `email` strings. Carry over approved existing roster members and disclose only the contact details needed for selection. Maintain the reciprocal empty documents `users/{teacherUid}/students/{studentUid}` and `users/{studentUid}/teachers/{teacherUid}`. On revocation remove the directory entry and both links, and remove the student from affected lessons. Teachers select by name/email in the app.
+2. Provision each student through the existing trusted onboarding process. The student needs an enabled Firebase Authentication account and a server-managed `users/{uid}.role = "student"` profile. The Android app signs in existing accounts. Auth-only accounts remain unclassified until their role is provisioned.
 3. After deployment approval, publish `firestore.rules` and `firestore.indexes.json`. Wait for the `announcements` index on `status` and `scheduledFor` to be ready. The existing coursework index is still used.
-4. Run the updated desktop sender on a trusted online computer. Its credential needs Firestore access and permission to send FCM HTTP v1 messages to this project. Run `Start-FreeSender.ps1 -CheckOnly` to verify Firestore connectivity. Check the Windows sender log for actual queue processing. The sender uses credentials on the host.
+4. On a trusted online computer, run `Start-FreeSender.ps1 -CheckOnly` to verify Firestore connectivity. After approval, run `Start-FreeSender.ps1 -SyncDirectoryOnly` to populate `directories/students` without processing notifications. The sender needs Firestore access, read access to Firebase Auth users, and permission to send FCM HTTP v1 messages. Start the updated sender normally for a refresh at startup and about every five minutes while it is online. Teachers can then search the synchronized name and email fields. The worker removes deleted, disabled and no-longer-student accounts on the next successful sync.
 5. Verify the updated Android app using a teacher, a selected student, and an unselected student. Test notification permission, system notification delivery, and opening the linked content in foreground, background, and after normal process exit.
 
 See [FinalVerificationReport.md](FinalVerificationReport.md) for current test status and deployment dependencies.
+
+The shared directory fits in one Firestore document. The worker retains the previous snapshot and logs an error if the next snapshot exceeds its configured size budget. Lessons and announcement batches retain their 200-student limit.
 
 StudyBuddy is a Kotlin Android app for teacher announcements, student tasks, study sessions and reminders.
 
@@ -42,7 +44,7 @@ Existing roster, lesson and coursework documents keep their paths and IDs. Revie
 .\gradlew.bat assembleDebug testDebugUnitTest lintDebug
 .\gradlew.bat installDebug connectedDebugAndroidTest
 npm.cmd ci --prefix functions
-firebase.cmd emulators:exec --only firestore --project demo-studybuddy "node tests/announcement-emulator-test.cjs"
+firebase.cmd emulators:exec --only auth,firestore --project demo-studybuddy "node tests/announcement-emulator-test.cjs"
 ```
 
 For an isolated Android emulator run, start `firebase.cmd emulators:start --only auth,firestore,functions --project demo-studybuddy` and build with `-PstudybuddyFirebaseEmulators=true`. This debug build connects to the host at `10.0.2.2`. Create local Auth users and matching role documents to verify each role. The Functions emulator can populate the inbox, while live device delivery requires a regular Firebase build and the running free local sender (or an optional deployed function).

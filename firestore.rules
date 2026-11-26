@@ -9,7 +9,9 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(uid)).data.role == role;
     }
     function directory(teacher) {
-      return get(/databases/$(database)/documents/users/$(teacher)).data.get('studentDirectory', {});
+      return exists(/databases/$(database)/documents/directories/students)
+        ? get(/databases/$(database)/documents/directories/students).data.members
+        : get(/databases/$(database)/documents/users/$(teacher)).data.get('studentDirectory', {});
     }
     function courseworkAfter(teacher, id) {
       return getAfter(/databases/$(database)/documents/users/$(teacher)/coursework/$(id)).data;
@@ -28,11 +30,18 @@ service cloud.firestore {
       let teacherProfile = get(/databases/$(database)/documents/users/$(teacher)).data;
       return request.auth != null && hasRole(request.auth.uid, 'student') &&
         teacherProfile.role == 'teacher' &&
-        (teacherProfile.get('studentDirectory', null) == null || request.auth.uid in teacherProfile.studentDirectory) &&
+        (exists(/databases/$(database)/documents/directories/students)
+          ? request.auth.uid in directory(teacher)
+          : (teacherProfile.get('studentDirectory', null) == null || request.auth.uid in teacherProfile.studentDirectory)) &&
         exists(/databases/$(database)/documents/users/$(teacher)/students/$(request.auth.uid));
     }
     function lessonMembers(teacher, lesson) {
       return get(/databases/$(database)/documents/users/$(teacher)/lessons/$(lesson)).data.get('students', []);
+    }
+
+    match /directories/students {
+      allow get: if request.auth != null && hasRole(request.auth.uid, 'teacher');
+      allow list, write: if false;
     }
 
     match /users/{uid} {
@@ -43,7 +52,13 @@ service cloud.firestore {
         allow read: if hasRole(uid, 'teacher');
         allow create, update: if hasRole(uid, 'teacher') && studentUid in directory(uid) &&
           get(/databases/$(database)/documents/users/$(studentUid)).data.role == 'student' &&
-          request.resource.data.keys().hasOnly([]) &&
+          (request.resource.data.keys().hasOnly([]) &&
+            (!exists(/databases/$(database)/documents/directories/students) ||
+              (resource != null && resource.data.keys().hasOnly([]))) ||
+            (request.resource.data.keys().hasOnly(['lessonAssignment']) &&
+              request.resource.data.lessonAssignment == true &&
+              exists(/databases/$(database)/documents/directories/students) &&
+              (resource == null || resource.data.lessonAssignment == true))) &&
           existsAfter(/databases/$(database)/documents/users/$(studentUid)/teachers/$(uid));
         allow delete: if hasRole(uid, 'teacher') &&
           !existsAfter(/databases/$(database)/documents/users/$(studentUid)/teachers/$(uid));

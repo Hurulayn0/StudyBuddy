@@ -34,7 +34,7 @@ internal fun TeacherAnnouncementComposer(uid: String, fixedLessonId: String? = n
     var title by rememberSaveable { mutableStateOf("") }
     var body by rememberSaveable { mutableStateOf("") }
     var type by rememberSaveable { mutableStateOf(AnnouncementType.GENERAL) }
-    val (roster, directoryMessage) = rememberTeacherStudents(uid)
+    val (roster, directoryMessage) = rememberTeacherStudents(uid, enrolledOnly = true)
     var scheduledFor by remember { mutableStateOf<Date?>(null) }
     var selected by rememberSaveable(uid) { mutableStateOf(arrayListOf<String>()) }
     var audience by rememberSaveable(fixedLessonId) { mutableStateOf(if (fixedLessonId == null) "all" else "lesson") }

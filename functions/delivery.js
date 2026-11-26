@@ -27,19 +27,27 @@ async function deliverAnnouncement(event) {
     }
     let ids = current.get("recipientIds");
     if (!ids) {
-      const assignments = await tx.get(teacher.collection("students").limit(201));
-      if (assignments.empty || assignments.size > 200) {
-        tx.update(after.ref, { status: "rejected", retryable: true });
-        return null;
-      }
-      ids = assignments.docs.map((doc) => doc.id);
       const targets = after.get("targets");
       if (targets) {
-        if (!targets.every((uid) => ids.includes(uid))) {
+        if (!Array.isArray(targets) || targets.length < 1 || targets.length > 200 ||
+            targets.some(uid => typeof uid !== "string" || !uid || uid.includes("/"))) {
           tx.update(after.ref, { status: "rejected" });
           return null;
         }
         ids = [...new Set(targets)];
+        const roster = teacher.collection("students");
+        const assignments = await tx.getAll(...ids.map(uid => roster.doc(uid)));
+        if (assignments.some(doc => !doc.exists)) {
+          tx.update(after.ref, { status: "rejected" });
+          return null;
+        }
+      } else {
+        const assignments = await tx.get(teacher.collection("students").select("lessonAssignment"));
+        ids = assignments.docs.filter(doc => !doc.get("lessonAssignment")).map(doc => doc.id);
+        if (ids.length < 1 || ids.length > 200) {
+          tx.update(after.ref, { status: "rejected", retryable: true });
+          return null;
+        }
       }
     }
     // Longer than the function timeout so retries never overlap delivery.
@@ -55,13 +63,14 @@ async function deliverAnnouncement(event) {
       const student = db.collection("users").doc(uid);
       const inbox = student.collection("inbox").doc(inboxId);
       const delivery = await db.runTransaction(async (tx) => {
-        const [profile, teacherProfile, assignment, existing] = await Promise.all([
+        const [profile, teacherProfile, assignment, existing, directory] = await Promise.all([
           tx.get(student), tx.get(teacher), tx.get(teacher.collection("students").doc(uid)), tx.get(inbox),
+          tx.get(db.doc("directories/students")),
         ]);
+        const members = directory.exists ? directory.get("members") : teacherProfile.get("studentDirectory");
         let allowed = profile.get("role") === "student" &&
           teacherProfile.get("role") === "teacher" && assignment.exists &&
-          (!teacherProfile.get("studentDirectory") ||
-           Object.hasOwn(teacherProfile.get("studentDirectory"), uid));
+          (!members || Object.hasOwn(members, uid));
         if (allowed && linkKind) {
           let lessonId = linkId;
           if (linkKind === "coursework") {

@@ -4,7 +4,9 @@ const project = process.env.GCLOUD_PROJECT || "studybuddy-78253";
 if (project !== "studybuddy-78253" && project !== "demo-studybuddy") throw new Error("Unexpected project");
 process.env.GCLOUD_PROJECT = project;
 const { deliverAnnouncement, db } = require("./delivery");
-const { initializeApp } = require("firebase-admin/app");
+const { getApp, initializeApp } = require("firebase-admin/app");
+const { getAuth } = require("firebase-admin/auth");
+const { syncStudentDirectory } = require("./student-directory");
 const { getMessaging } = require("firebase-admin/messaging");
 const { FieldValue, Timestamp } = require("firebase-admin/firestore");
 
@@ -12,7 +14,10 @@ async function configure() {
   if (process.env.FIRESTORE_EMULATOR_HOST) {
     if (project !== "demo-studybuddy") throw new Error("Emulators require demo-studybuddy");
     process.env.FUNCTIONS_EMULATOR = "true";
-    return;
+    return getApp();
+  }
+  if (project === "demo-studybuddy" || process.env.FIREBASE_AUTH_EMULATOR_HOST) {
+    throw new Error("Use the demo project with the local Firebase emulators.");
   }
   // Optional desktop mode: reuse the user's existing CLI login only in memory.
   if (process.env.FIREBASE_CLI_ROOT) {
@@ -40,8 +45,10 @@ async function configure() {
     }}, "local-sender");
     // Keep the core free of desktop login dependencies.
     require("./delivery").setMessaging(getMessaging(app));
+    return app;
   }
   // Otherwise use ADC (GOOGLE_APPLICATION_CREDENTIALS / gcloud ADC).
+  return getApp();
 }
 
 async function drainTeacher(teacher) {
@@ -75,7 +82,7 @@ async function drainTeacher(teacher) {
   return count;
 }
 async function main() {
-  await configure();
+  const app = await configure();
   if (process.argv.includes("--check")) {
     try {
       await db.collection("users").where("role", "==", "teacher").limit(1).get();
@@ -87,14 +94,34 @@ async function main() {
     }
     return;
   }
+  if (process.argv.includes("--sync-directory")) {
+    if (process.env.FIRESTORE_EMULATOR_HOST && !process.env.FIREBASE_AUTH_EMULATOR_HOST) {
+      throw new Error("Student directory sync requires the Auth Emulator.");
+    }
+    try {
+      console.log(`Student directory synced (${await syncStudentDirectory(db, getAuth(app))} students).`);
+    } finally {
+      await db.terminate();
+    }
+    return;
+  }
   const seconds = Number(process.env.SENDER_INTERVAL_SECONDS || 60);
   if (!Number.isFinite(seconds) || seconds < 15) throw new Error("Interval must be at least 15 seconds");
   let stopped = false;
   process.on("SIGINT", () => { stopped = true; });
   process.on("SIGTERM", () => { stopped = true; });
-  let teachers = [], refreshed = 0;
+  let teachers = [], refreshed = 0, lastDirectorySync = 0;
+  const directorySyncEnabled = !process.env.FIRESTORE_EMULATOR_HOST || process.env.FIREBASE_AUTH_EMULATOR_HOST;
   console.log(`Sender running: ${project}; interval ${seconds}s. Keep this computer online.`);
   do {
+    if (directorySyncEnabled && Date.now() - lastDirectorySync >= 300_000) {
+      lastDirectorySync = Date.now();
+      try {
+        console.log(`Student directory synced (${await syncStudentDirectory(db, getAuth(app))} students).`);
+      } catch (error) {
+        console.error(`Student directory sync failed (${error.code || "unknown"}); delivery will continue.`);
+      }
+    }
     try {
       if (Date.now() - refreshed > 300000) {
         teachers = process.env.SENDER_TEACHER_UID
