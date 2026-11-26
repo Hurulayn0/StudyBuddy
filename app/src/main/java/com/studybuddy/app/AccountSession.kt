@@ -1,5 +1,7 @@
 package com.studybuddy.app
 
+import com.studybuddy.app.notifications.FirebaseConnection
+
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
@@ -30,7 +32,7 @@ internal fun rememberAccountSession(auth: FirebaseAuth?): AccountSession {
             val user = source.currentUser
             session.value = AccountSession(user, message = "Verifying account role…")
             roleListener = user?.let {
-                FirebaseFirestore.getInstance().collection("users").document(it.uid)
+                FirebaseConnection.firestore().collection("users").document(it.uid)
                     .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
                         if (request != generation || source.currentUser?.uid != user.uid) {
                             return@addSnapshotListener

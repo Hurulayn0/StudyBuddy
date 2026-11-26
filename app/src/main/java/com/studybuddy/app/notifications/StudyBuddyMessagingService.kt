@@ -9,6 +9,7 @@ class StudyBuddyMessagingService : FirebaseMessagingService() {
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
+        if (com.studybuddy.app.BuildConfig.USE_FIREBASE_EMULATORS) return
         val data = message.data
         if (data["type"] != "teacher_announcement") return
         val uid = data["recipientUid"] ?: return

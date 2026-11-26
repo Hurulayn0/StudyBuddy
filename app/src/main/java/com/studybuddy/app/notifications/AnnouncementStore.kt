@@ -31,9 +31,15 @@ internal data class Announcement(
     val recipientsWithPush: Long?,
     val pushAccepted: Long,
     val pushUnconfirmed: Long,
+    val createdAt: Date?,
+    val recipients: List<String>?,
+    val intendedRecipientCount: Long?,
+    val teacherUid: String? = null,
+    val linkKind: String? = null,
+    val linkId: String? = null,
 )
 
-internal fun userDocument(uid: String) = FirebaseFirestore.getInstance().collection("users").document(uid)
+internal fun userDocument(uid: String) = FirebaseConnection.firestore().collection("users").document(uid)
 
 @Composable
 internal fun rememberAnnouncements(uid: String, teacher: Boolean = false): Pair<List<Announcement>, String?> {
@@ -67,5 +73,11 @@ private fun DocumentSnapshot.toAnnouncement(): Announcement? {
         recipientsWithPush = getLong("recipientsWithPush"),
         pushAccepted = getLong("pushAccepted") ?: 0,
         pushUnconfirmed = getLong("pushUnconfirmed") ?: 0,
+        createdAt = getDate("createdAt"),
+        recipients = ((get("recipientIds") ?: get("targets")) as? List<*>)?.filterIsInstance<String>(),
+        intendedRecipientCount = getLong("intendedRecipientCount"),
+        teacherUid = getString("teacherUid"),
+        linkKind = getString("linkKind"),
+        linkId = getString("linkId"),
     )
 }

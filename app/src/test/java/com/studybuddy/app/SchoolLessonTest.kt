@@ -6,10 +6,10 @@ import org.junit.Test
 class SchoolLessonTest {
     private val lesson = SchoolLesson(1, "Mobil Programlama", "Öğretmen", "B101", 1000, 2000)
     @Test fun lessonBoundaryStates() {
-        assertEquals("Başlayacak", lesson.status(999))
-        assertEquals("Devam ediyor", lesson.status(1000))
-        assertEquals("Devam ediyor", lesson.status(1999))
-        assertEquals("Tamamlandı", lesson.status(2000))
+        assertEquals("Upcoming", lesson.status(999))
+        assertEquals("In progress", lesson.status(1000))
+        assertEquals("In progress", lesson.status(1999))
+        assertEquals("Completed", lesson.status(2000))
     }
     @Test fun rejectsMissingInformationAndInvalidTimes() {
         assertTrue(lesson.valid(999))

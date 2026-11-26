@@ -23,7 +23,7 @@ class PushInboxActivity : ComponentActivity() {
         val id = intent.getStringExtra("announcement_id")
         setContent {
             StudyBuddyTheme {
-                val auth = remember { if (FirebaseConnection.initialize(this)) FirebaseAuth.getInstance() else null }
+                val auth = remember { if (FirebaseConnection.initialize(this)) FirebaseConnection.auth() else null }
                 val session = rememberAccountSession(auth)
                 Surface {
                     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
@@ -35,6 +35,7 @@ class PushInboxActivity : ComponentActivity() {
                             val selected = items.firstOrNull { it.id == id }
                             var reminder by rememberSaveable { mutableStateOf(false) }
                             if (selected != null) {
+                                LinkedRecord(selected)
                                 AnnouncementCard(selected) {
                                     TextButton(onClick = { reminder = true }) { Text("Schedule reminder") }
                                 }
@@ -45,6 +46,52 @@ class PushInboxActivity : ComponentActivity() {
                                 session.message else "Sign in with the student account that received this announcement.")
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LinkedRecord(announcement: Announcement) {
+    val teacher = announcement.teacherUid ?: return
+    val id = announcement.linkId ?: return
+    val collection = when (announcement.linkKind) {
+        "lesson" -> "lessons"
+        "coursework" -> "coursework"
+        else -> return
+    }
+    if (teacher.isBlank() || '/' in teacher || id.isBlank() || '/' in id) return
+    val ref = remember(teacher, collection, id) { userDocument(teacher).collection(collection).document(id) }
+    var record by remember(ref) { mutableStateOf<com.google.firebase.firestore.DocumentSnapshot?>(null) }
+    var unavailable by remember(ref) { mutableStateOf(false) }
+    DisposableEffect(ref) {
+        val listener = ref.addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshot, error ->
+            if (snapshot?.metadata?.isFromCache == true && error == null) return@addSnapshotListener
+            record = snapshot?.takeIf { it.exists() }
+            unavailable = record == null
+        }
+        onDispose { listener.remove() }
+    }
+    val item = record
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            when {
+                unavailable -> Text("This linked record is no longer available.")
+                item == null -> Text("Loading linked record…")
+                collection == "lessons" -> {
+                    Text(item.getString("name").orEmpty(), style = MaterialTheme.typography.headlineSmall)
+                    Text(listOfNotNull(item.getString("teacher"), item.getString("room")).joinToString(" · "))
+                    val start = item.getLong("start")
+                    val end = item.getLong("end")
+                    if (start != null && end != null) Text(
+                        "${com.studybuddy.app.school.SchoolSchedule.time(start)} – ${com.studybuddy.app.school.SchoolSchedule.time(end)}")
+                }
+                else -> {
+                    Text(AnnouncementType.fromFirestore(item.getString("type")).label)
+                    Text(item.getString("title").orEmpty(), style = MaterialTheme.typography.headlineSmall)
+                    Text(item.getString("body").orEmpty())
+                    item.getDate("due")?.let { Text(java.text.DateFormat.getDateTimeInstance().format(it)) }
                 }
             }
         }

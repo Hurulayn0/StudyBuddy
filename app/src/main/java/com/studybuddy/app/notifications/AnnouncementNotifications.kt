@@ -58,9 +58,13 @@ internal object AnnouncementNotifications {
 
     private fun reminders(context: Context) = context.getSharedPreferences("scheduled_announcements", Context.MODE_PRIVATE)
 
+    fun scheduledAt(context: Context, uid: String, id: String): Long =
+        reminders(context).getLong(uri(uid, id).toString(), 0)
+
     fun cancelReminder(context: Context, uid: String, id: String) {
         reminders(context).edit().remove(uri(uid, id).toString()).apply()
         context.getSystemService(AlarmManager::class.java).cancel(reminderIntent(context, uid, id))
+        context.getSystemService(NotificationManager::class.java).cancel("$REMINDER:$uid:$id", NOTIFICATION_ID)
     }
 
     fun restore(context: Context) {
@@ -91,13 +95,14 @@ internal object AnnouncementNotifications {
 
     fun remind(context: Context, uid: String, id: String) {
         val key = uri(uid, id).toString()
-        if (!reminders(context).contains(key)) return
+        val at = reminders(context).getLong(key, 0)
+        if (at == 0L || at > System.currentTimeMillis()) return
         reminders(context).edit().remove(key).apply()
         if (authorized(uid, id) && canNotify(context)) show(context, uid, id, REMINDER)
     }
 
     private fun authorized(uid: String, id: String): Boolean =
-        idPattern.matches(id) && FirebaseAuth.getInstance().currentUser?.uid == uid
+        idPattern.matches(id) && runCatching { FirebaseConnection.auth().currentUser?.uid == uid }.getOrDefault(false)
 
     private fun uri(uid: String, id: String) = Uri.Builder().scheme("studybuddy")
         .authority("announcement").appendPath(uid).appendPath(id).build()

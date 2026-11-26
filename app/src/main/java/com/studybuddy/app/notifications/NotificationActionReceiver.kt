@@ -31,17 +31,17 @@ object TaskNotifications {
     fun show(context: Context, task: StudyTask, message: String? = null, actions: Boolean = true): Boolean {
         if (task.done) return false
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Ödev hatırlatmaları", NotificationManager.IMPORTANCE_HIGH))
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Assignment reminders", NotificationManager.IMPORTANCE_HIGH))
         if (!manager.areNotificationsEnabled() || (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) || manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return false
         val open = PendingIntent.getActivity(context, task.id, Intent(context, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val text = message ?: "${task.name} · ${task.course}"
         val builder = Notification.Builder(context, CHANNEL).setSmallIcon(com.studybuddy.app.R.drawable.ic_notification_book)
-            .setContentTitle("StudyBuddy · Ödev hatırlatması").setContentText(text)
+            .setContentTitle("StudyBuddy · Assignment reminder").setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true)
             .setGroup(GROUP).setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
             .setDeleteIntent(PendingIntent.getBroadcast(context, task.id, Intent(context, NotificationActionReceiver::class.java).setAction("dismiss"), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
             .addExtras(Bundle().apply { putInt("task_id", task.id) })
-        if (actions) listOf("complete" to "Tamamlandı", "snooze" to "10 dk ertele").forEach { (action, label) ->
+        if (actions) listOf("complete" to "Complete", "snooze" to "Snooze 10 min").forEach { (action, label) ->
             val pending = PendingIntent.getBroadcast(context, task.id,
                 Intent(context, NotificationActionReceiver::class.java).setAction(action).putExtra("task_id", task.id),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -60,19 +60,25 @@ object TaskNotifications {
         if (tasks.size < 2) { manager.cancel(SUMMARY); return }
         if (!manager.areNotificationsEnabled()) return
         val open = PendingIntent.getActivity(context, SUMMARY, Intent(context, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val style = Notification.InboxStyle().setBigContentTitle("${tasks.size} ödev hatırlatması")
+        val style = Notification.InboxStyle().setBigContentTitle("${tasks.size} assignment reminders")
         tasks.take(5).forEach { style.addLine("${it.course} · ${it.name}") }
         manager.notify(SUMMARY, Notification.Builder(context, CHANNEL)
             .setSmallIcon(com.studybuddy.app.R.drawable.ic_notification_book)
-            .setContentTitle("${tasks.size} ödev hatırlatması").setContentText("Ödevlerini birlikte görüntüle")
+            .setContentTitle("${tasks.size} assignment reminders").setContentText("See your assignment reminders")
             .setStyle(style).setGroup(GROUP).setGroupSummary(true).setOnlyAlertOnce(true)
             .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN).setContentIntent(open).setAutoCancel(true).build())
     }
 
     fun snooze(context: Context, task: StudyTask) {
-        // Inexact alarm needs no special access; power-saving modes may delay delivery.
-        schedule(context, task.id, System.currentTimeMillis() + 600_000L, false)
-        show(context, task, "${task.name}\n10 dakika ertelendi. Güç tasarrufunda hatırlatma gecikebilir.", actions = false)
+        val manager = context.getSystemService(AlarmManager::class.java)
+        val at = System.currentTimeMillis() + 600_000L
+        try {
+            schedule(context, task.id, at, Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms())
+        } catch (_: SecurityException) {
+            schedule(context, task.id, at, false)
+        }
+        context.getSystemService(NotificationManager::class.java).cancel(10000 + task.id)
+        refreshSummary(context)
     }
 
     fun schedule(context: Context, id: Int, at: Long, exact: Boolean) {

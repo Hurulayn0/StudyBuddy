@@ -47,9 +47,9 @@ class StudySessionService : Service() {
                 context.startForegroundService(Intent(context, StudySessionService::class.java).setAction(action))
                 LessonEvents.prefs(context).edit().remove("service_error").apply()
             } catch (_: IllegalStateException) {
-                LessonEvents.prefs(context).edit().putString("service_error", "Çalışmayı başlatmak için uygulamayı açıp tekrar dene.").apply()
+                LessonEvents.prefs(context).edit().putString("service_error", "Open StudyBuddy and try starting the session again.").apply()
             } catch (_: SecurityException) {
-                LessonEvents.prefs(context).edit().putString("service_error", "Çalışma servisi başlatılamadı. Uygulamayı güncelleyip tekrar dene.").apply()
+                LessonEvents.prefs(context).edit().putString("service_error", "The study session service failed to start. Update the app and try again.").apply()
             }
         }
     }

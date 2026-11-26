@@ -4,6 +4,7 @@ import android.app.*
 import android.content.*
 import android.os.Build
 import com.studybuddy.app.R
+import com.studybuddy.app.notifications.FirebaseConnection
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -15,18 +16,18 @@ object SchoolSchedule {
     fun prefs(context: Context) = context.getSharedPreferences("school_schedule", Context.MODE_PRIVATE)
     fun load(context: Context): List<SchoolLesson> {
         val a = JSONArray(prefs(context).getString("lessons", "[]"))
-        return List(a.length()) { i -> a.getJSONObject(i).let { SchoolLesson(it.getInt("id"), it.getString("name"), it.getString("teacher"), it.getString("room"), it.getLong("start"), it.getLong("end"), it.optBoolean("started"), it.optBoolean("ended"), it.optString("cloudId"), it.optString("owner")) } }.sortedBy { it.start }
+        return List(a.length()) { i -> a.getJSONObject(i).let { SchoolLesson(it.getInt("id"), it.getString("name"), it.getString("teacher"), it.getString("room"), it.getLong("start"), it.getLong("end"), it.optBoolean("started"), it.optBoolean("ended"), it.optString("cloudId"), it.optString("owner"), it.optBoolean("scopeVerified")) } }.sortedBy { it.start }
     }
     private fun save(context: Context, lessons: List<SchoolLesson>) {
         val a = JSONArray()
-        lessons.forEach { a.put(JSONObject().put("id", it.id).put("name", it.name).put("teacher", it.teacher).put("room", it.room).put("start", it.start).put("end", it.end).put("started", it.started).put("ended", it.ended).put("cloudId", it.cloudId).put("owner", it.owner)) }
+        lessons.forEach { a.put(JSONObject().put("id", it.id).put("name", it.name).put("teacher", it.teacher).put("room", it.room).put("start", it.start).put("end", it.end).put("started", it.started).put("ended", it.ended).put("cloudId", it.cloudId).put("owner", it.owner).put("scopeVerified", it.scopeVerified)) }
         prefs(context).edit().putString("lessons", a.toString()).commit()
     }
     fun exactAllowed(context: Context) = Build.VERSION.SDK_INT < 31 || context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
     fun channels(context: Context) {
         context.getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(
-            NotificationChannel(CHANNEL, "Ders başlangıcı ve devamı", NotificationManager.IMPORTANCE_HIGH),
-            NotificationChannel(COMPLETE, "Ders bitişleri", NotificationManager.IMPORTANCE_DEFAULT)))
+            NotificationChannel(CHANNEL, "Lesson start and ongoing alerts", NotificationManager.IMPORTANCE_HIGH),
+            NotificationChannel(COMPLETE, "Lesson end alerts", NotificationManager.IMPORTANCE_DEFAULT)))
     }
     fun time(value: Long) = SimpleDateFormat("dd MMM · HH:mm", Locale.getDefault()).format(value)
     private fun alarm(context: Context, id: Int, action: String) = PendingIntent.getBroadcast(context, id,
@@ -34,18 +35,22 @@ object SchoolSchedule {
     private fun schedule(context: Context, lesson: SchoolLesson) {
         val alarms = context.getSystemService(AlarmManager::class.java)
         listOf("start" to lesson.start, "end" to lesson.end).forEach { (action, time) ->
-            alarms.cancel(alarm(context, lesson.id, action))
-            if (time > System.currentTimeMillis()) {
-                try { if (exactAllowed(context)) {
-                    if (lesson.owner.isNotEmpty() && com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid != lesson.owner) return
-        if (action == "start") alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, alarm(context, lesson.id, action))
-                    else alarms.setExact(AlarmManager.RTC_WAKEUP, time, alarm(context, lesson.id, action))
+            val pending = alarm(context, lesson.id, action)
+            alarms.cancel(pending)
+            if (time <= System.currentTimeMillis() || !belongsToSession(lesson)) return@forEach
+            try {
+                when {
+                    !exactAllowed(context) -> alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, pending)
+                    action == "start" -> alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, pending)
+                    else -> alarms.setExact(AlarmManager.RTC_WAKEUP, time, pending)
                 }
-                else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, alarm(context, lesson.id, action)) }
-                catch (_: SecurityException) { alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, alarm(context, lesson.id, action)) }
+            } catch (_: SecurityException) {
+                alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, pending)
             }
         }
     }
+    private fun belongsToSession(lesson: SchoolLesson): Boolean = lesson.owner.isEmpty() ||
+        (lesson.scopeVerified && runCatching { FirebaseConnection.auth().currentUser?.uid == lesson.owner }.getOrDefault(false))
     fun add(context: Context, name: String, teacher: String, room: String, start: Long, end: Long): Boolean {
         val id = prefs(context).getInt("next_id", 1)
         val lesson = SchoolLesson(id, name.trim(), teacher.trim(), room.trim(), start, end)
@@ -86,16 +91,16 @@ object SchoolSchedule {
         if (!allowed(context, CHANNEL)) return
         context.getSystemService(NotificationManager::class.java).notify(200000 + lesson.id,
             Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_notification_book)
-                .setContentTitle("${lesson.name} dersi devam ediyor")
+                .setContentTitle("${lesson.name} is in progress")
                 .setContentText("${time(lesson.start)} – ${time(lesson.end)} · ${lesson.room}")
-                .setSubText("Ders başladı · ${lesson.teacher}").setContentIntent(open(context, lesson.id))
+                .setSubText("Lesson started · ${lesson.teacher}").setContentIntent(open(context, lesson.id))
                 .setOngoing(true).setAutoCancel(false).setOnlyAlertOnce(true).setTimeoutAfter((lesson.end - System.currentTimeMillis()).coerceAtLeast(1)).build())
     }
     fun event(context: Context, id: Int, action: String) {
         val lessons = load(context)
         val lesson = lessons.firstOrNull { it.id == id } ?: return
         val now = System.currentTimeMillis()
-        if (lesson.owner.isNotEmpty() && com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid != lesson.owner) return
+        if (!belongsToSession(lesson)) return
         if (action == "start" && now >= lesson.start && now < lesson.end && !lesson.ended) {
             if (!lesson.started) save(context, lessons.map { if (it.id == id) it.copy(started = true) else it })
             ongoing(context, lesson)
@@ -104,7 +109,7 @@ object SchoolSchedule {
             context.getSystemService(NotificationManager::class.java).cancel(200000 + id)
             if (allowed(context, COMPLETE)) context.getSystemService(NotificationManager::class.java).notify(300000 + id,
                 Notification.Builder(context, COMPLETE).setSmallIcon(R.drawable.ic_notification_book)
-                    .setContentTitle("${lesson.name} dersi bitti").setContentText("Ders notlarını ve verilen ödevleri kontrol et.")
+                    .setContentTitle("${lesson.name} has ended").setContentText("Review your lesson notes and assignments.")
                     .setContentIntent(open(context, id)).setAutoCancel(true).build())
         }
     }

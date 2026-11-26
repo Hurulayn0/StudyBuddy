@@ -131,10 +131,10 @@ fun NotificationDemoCard(tasks: List<com.studybuddy.app.StudyTask>, onAddTask: (
         }
         Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFBFF))) {
             Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Assignment reminder", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ink)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Assignment reminder", Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ink)
                     Surface(shape = RoundedCornerShape(10.dp), color = Color(0xFFFFE7EE)) {
-                        Text("$pendingCount bekleyen", Modifier.padding(horizontal = 10.dp, vertical = 6.dp), fontSize = 11.sp, color = purple)
+                        Text("$pendingCount pending", Modifier.padding(horizontal = 10.dp, vertical = 6.dp), fontSize = 11.sp, color = purple)
                     }
                 }
                 Box {
@@ -150,8 +150,8 @@ fun NotificationDemoCard(tasks: List<com.studybuddy.app.StudyTask>, onAddTask: (
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = { launchDemo("homework") }, enabled = taskTitle != null, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = purple)) { Text("Send notification") }
-                    OutlinedButton(onClick = { onPlanReminder(selectedTask?.id) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp)) { Text("Zamanla", color = purple) }
+                    Button(onClick = { launchDemo("homework") }, enabled = taskTitle != null, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = purple)) { Text("Send now") }
+                    OutlinedButton(onClick = { onPlanReminder(selectedTask?.id) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp)) { Text("Schedule", color = purple) }
                 }
             }
         }

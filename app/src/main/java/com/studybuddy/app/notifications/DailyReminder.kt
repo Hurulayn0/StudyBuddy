@@ -42,7 +42,7 @@ object DailyReminder {
         val open = PendingIntent.getActivity(context, 9002, Intent(context, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         context.getSystemService(NotificationManager::class.java).notify(9002, Notification.Builder(context, "daily_reminder")
             .setSmallIcon(com.studybuddy.app.R.drawable.ic_notification_book).setContentTitle("Daily Reminder")
-            .setContentText("Bugünkü çalışma hedefin için biraz zaman ayır.")
+            .setContentText("Set aside time for today's study goal.")
             .setContentIntent(open).setAutoCancel(true).build())
     }
 }
@@ -64,9 +64,9 @@ fun DailyReminderCard() {
     var minute by remember { mutableIntStateOf(p.getInt("minute", 0)) }
     var message by remember { mutableStateOf("") }
     fun enable() {
-        if (!DemoNotifications.enabled(context, "daily_reminder")) { message = "Günlük hatırlatmalar kapalı. Bildirim ayarlarından izin ver."; return }
+        if (!DemoNotifications.enabled(context, "daily_reminder")) { message = "Daily reminders are off. Allow notifications in Settings."; return }
         p.edit().putBoolean("enabled", true).commit(); enabled = true
-        DailyReminder.schedule(context); message = "Her gün seçtiğin saatte hatırlatılacak."
+        DailyReminder.schedule(context); message = "You'll get a reminder every day at the selected time."
     }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { if (it) enable() else message = "Bildirim izni verilmedi." }
     Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFBFF))) {
@@ -79,14 +79,14 @@ fun DailyReminderCard() {
                     else enable()
                 })
             }
-            Text("Her gün çalışmak için kendine zaman ayır.")
+            Text("Set aside time to study each day.")
             OutlinedButton(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), onClick = {
                 TimePickerDialog(context, { _, h, m -> hour = h; minute = m; p.edit().putInt("hour", h).putInt("minute", m).commit(); if (enabled) DailyReminder.schedule(context) }, hour, minute, true).show()
-            }) { Text("Her gün · ${String.format(Locale.ROOT, "%02d:%02d", hour, minute)}") }
-            if (enabled && Build.VERSION.SDK_INT >= 31 && !context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()) Text("Güç tasarrufunda hatırlatma gecikebilir.", style = MaterialTheme.typography.bodySmall)
+            }) { Text("Every day · ${String.format(Locale.ROOT, "%02d:%02d", hour, minute)}") }
+            if (enabled && Build.VERSION.SDK_INT >= 31 && !context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()) Text("Power saving may delay this reminder.", style = MaterialTheme.typography.bodySmall)
             if (message.isNotBlank()) {
                 Text(message, style = MaterialTheme.typography.bodySmall)
-                if (!enabled) TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }) { Text("Bildirim ayarları") }
+                if (!enabled) TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }) { Text("Notification settings") }
             }
         }
     }

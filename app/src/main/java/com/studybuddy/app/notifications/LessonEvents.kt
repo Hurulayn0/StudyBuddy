@@ -27,8 +27,8 @@ object LessonEvents {
         val open = PendingIntent.getActivity(context, 8301, Intent(context, LessonActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         context.getSystemService(NotificationManager::class.java).notify(8301,
             Notification.Builder(context, "study_goals").setSmallIcon(com.studybuddy.app.R.drawable.ic_notification_book)
-                .setContentTitle("Çalışma hedefine ulaştın!")
-                .setContentText("${p.getString("course", "Ders")} · ${p.getInt("goal_minutes", 25)} dakika tamamlandı.")
+                .setContentTitle("You reached your study goal!")
+                .setContentText("${p.getString("course", "Course")} · ${p.getInt("goal_minutes", 25)} minutes completed.")
                 .setContentIntent(open).setAutoCancel(true).build())
     }
 
@@ -100,12 +100,12 @@ object LessonEvents {
         val open = PendingIntent.getActivity(context, 8100, Intent(context, LessonActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = Notification.Builder(context, "demo_lessons")
             .setSmallIcon(com.studybuddy.app.R.drawable.ic_notification_book)
-            .setContentTitle(if (state.phase == "running") "${prefs(context).getString("course", "Ders")} · Çalışılıyor" else "${prefs(context).getString("course", "Ders")} · Duraklatıldı")
-            .setContentText(if (state.phase == "running") "Çalışma süresi" else "Çalışma süresi: ${format(state.accumulated)}")
+            .setContentTitle(if (state.phase == "running") "${prefs(context).getString("course", "Course")} · Studying" else "${prefs(context).getString("course", "Course")} · Paused")
+            .setContentText(if (state.phase == "running") "Study time" else "Study time: ${format(state.accumulated)}")
             .setContentIntent(open).setOngoing(true).setAutoCancel(false).setOnlyAlertOnce(true)
         if (state.phase == "running") builder.setWhen(System.currentTimeMillis() - state.elapsed(SystemClock.elapsedRealtime())).setUsesChronometer(true)
         else builder.setShowWhen(false)
-        val actions = listOf((if (state.phase == "running") "pause" else "resume") to (if (state.phase == "running") "Duraklat" else "Devam et"), "finish" to "Bitir")
+        val actions = listOf((if (state.phase == "running") "pause" else "resume") to (if (state.phase == "running") "Pause" else "Resume"), "finish" to "Stop")
         actions.forEach { (action, label) ->
             val intent = PendingIntent.getForegroundService(context, 8200, Intent(context, StudySessionService::class.java).setAction(action), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             builder.addAction(Notification.Action.Builder(null, label, intent).build())

@@ -1,5 +1,7 @@
 package com.studybuddy.app.school
 
+import com.studybuddy.app.notifications.FirebaseConnection
+
 import android.Manifest
 import android.app.*
 import android.content.Intent
@@ -37,7 +39,7 @@ class SchoolLessonsActivity : ComponentActivity() {
             StudyBuddyTheme {
                 if (requestsTeacherMode) {
                     val auth = remember {
-                        if (FirebaseApp.getApps(this).isNotEmpty()) FirebaseAuth.getInstance() else null
+                        if (FirebaseApp.getApps(this).isNotEmpty()) FirebaseConnection.auth() else null
                     }
                     val session = rememberAccountSession(auth)
                     if (session.role == AccountRole.TEACHER) {
@@ -57,7 +59,7 @@ class SchoolLessonsActivity : ComponentActivity() {
     @Composable
     private fun LessonsPage(teacherMode: Boolean) {
         val context = this
-        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val uid = FirebaseConnection.auth().currentUser?.uid ?: return
         var editing by remember { mutableStateOf<String?>(null) }
         var saving by remember { mutableStateOf(false) }
         val cloud = remember(uid) { com.studybuddy.app.notifications.userDocument(uid).collection("lessons") }
@@ -78,7 +80,11 @@ class SchoolLessonsActivity : ComponentActivity() {
             onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
         }
         LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
-        val lessons = remember(revision) { SchoolSchedule.load(context).filter { it.owner == uid || (!teacherMode && it.owner.isEmpty()) } }
+        val lessons = remember(revision, uid) {
+            SchoolSchedule.load(context).filter {
+                it.owner == uid && (teacherMode || it.scopeVerified)
+            }
+        }
         val visible = lessons.sortedWith(compareBy<SchoolLesson> { if (it.id == focusId) 0 else 1 }.thenBy { it.start })
         fun save() {
             if (saving || !teacherMode) return
@@ -89,7 +95,7 @@ class SchoolLessonsActivity : ComponentActivity() {
             saving = true
             val ref = editing?.let { cloud.document(it) } ?: cloud.document()
             ref.set(mapOf("name" to name.trim(), "teacher" to teacher.trim(), "room" to room.trim(),
-                "start" to start, "end" to end)).addOnCompleteListener {
+                "start" to start, "end" to end), com.google.firebase.firestore.SetOptions.merge()).addOnCompleteListener {
                 saving = false
                 if (it.isSuccessful) {
                     editing = null
@@ -113,6 +119,7 @@ class SchoolLessonsActivity : ComponentActivity() {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 TextButton(onClick = { finish() }) { Text("‹ Back", color = purple) }
                 Text(if (teacherMode) "Lesson management" else "My lessons", style = MaterialTheme.typography.headlineMedium, color = Color(0xFF392D57))
+                if (teacherMode) TeacherRoster(uid)
                 if (teacherMode) Button(onClick = { editing = null; name = ""; adding = !adding }, modifier = Modifier.fillMaxWidth()) { Text(if (adding) "Close form" else "+ Add lesson") }
                 if (adding && teacherMode) Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -132,13 +139,16 @@ class SchoolLessonsActivity : ComponentActivity() {
                 TextButton(onClick = { startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)) }) { Text("Notification settings") }
                 if (lessons.isEmpty()) Text(if (teacherMode) "No lessons yet." else "Assigned lessons will appear here.")
                 visible.forEach { lesson ->
-                    Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = if (lesson.status(now) == "Devam ediyor") Color(0xFFE9DFFF) else Color.White)) {
+                    Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = if (now in lesson.start until lesson.end) Color(0xFFE9DFFF) else Color.White)) {
                         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(lesson.status(now), color = purple, style = MaterialTheme.typography.labelLarge)
                             Text(lesson.name, style = MaterialTheme.typography.titleLarge)
                             Text(lesson.teacher + if (lesson.room.isNotBlank()) " · ${lesson.room}" else "")
                             Text("${SchoolSchedule.time(lesson.start)}\n${SchoolSchedule.time(lesson.end)}")
                             if (teacherMode) {
+                                val lessonId = lesson.cloudId.substringAfter('/')
+                                val students = LessonEnrollees(uid, lessonId)
+                                CourseworkComposer(uid, lessonId, students)
                                 TextButton(onClick = {
                                     editing = lesson.cloudId.substringAfter('/')
                                     name = lesson.name

@@ -3,8 +3,11 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-// Local features remain buildable before the team's Firebase config is supplied.
-if (file("google-services.json").isFile) {
+val useFirebaseEmulators = providers.gradleProperty("studybuddyFirebaseEmulators")
+    .map { it == "true" }.getOrElse(false)
+
+// Emulator builds use their own Firebase options and must not initialize live services.
+if (!useFirebaseEmulators && file("google-services.json").isFile) {
     apply(plugin = "com.google.gms.google-services")
 }
 
@@ -39,6 +42,13 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
+    }
+    buildTypes.getByName("debug") {
+        buildConfigField("boolean", "USE_FIREBASE_EMULATORS", useFirebaseEmulators.toString())
+    }
+    buildTypes.getByName("release") {
+        buildConfigField("boolean", "USE_FIREBASE_EMULATORS", "false")
     }
 }
 

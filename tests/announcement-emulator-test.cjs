@@ -37,6 +37,7 @@ async function commit(uid, writes, status) {
 }
 const doc = (path) => `projects/${project}/databases/(default)/documents/${path}`;
 const str = (stringValue) => ({ stringValue });
+const strings = (...values) => ({ arrayValue: { values: values.map(str) } });
 const serverTime = (fieldPath) => ({ fieldPath, setToServerValue: "REQUEST_TIME" });
 
 async function main() {
@@ -65,9 +66,74 @@ async function main() {
   await commit("student", [lesson], 403);
   await commit("otherTeacher", [lesson], 403);
   await commit("teacher", [lesson], 200);
+  assert.equal((await request("student", "/users/teacher/lessons/lesson")).status, 403);
+  const members = {
+    update: { name: lesson.update.name, fields: { students: strings("student") } },
+    updateMask: { fieldPaths: ["students"] },
+  };
+  await commit("student", [members], 403);
+  await commit("otherTeacher", [members], 403);
+  await commit("teacher", [members], 200);
   assert.equal((await request("student", "/users/teacher/lessons/lesson")).status, 200);
   assert.equal((await request("outsider", "/users/teacher/lessons/lesson")).status, 403);
   assert.equal((await request("otherTeacher", "/users/teacher/lessons/lesson")).status, 403);
+  const enrollment = [
+    { update: { name: doc("users/teacher/students/outsider"), fields: {} } },
+    { update: { name: doc("users/outsider/teachers/teacher"), fields: {} } },
+  ];
+  await commit("teacher", enrollment.slice(0, 1), 403);
+  await commit("student", enrollment, 403);
+  await commit("teacher", enrollment, 200);
+  assert.equal((await request("outsider", "/users/teacher/lessons/lesson")).status, 403);
+  const lessonQuery = {
+    structuredQuery: {
+      from: [{ collectionId: "lessons" }],
+      where: { fieldFilter: { field: { fieldPath: "students" }, op: "ARRAY_CONTAINS", value: str("student") } },
+    },
+  };
+  assert.equal((await request("student", "/users/teacher:runQuery", "POST", lessonQuery)).status, 200);
+  assert.equal((await request("outsider", "/users/teacher:runQuery", "POST", lessonQuery)).status, 403);
+  assert.equal((await request("student", "/users/teacher/lessons")).status, 403);
+  for (const type of ["assignment", "exam"]) {
+    const coursework = {
+      update: {
+        name: doc("users/teacher/coursework/" + type),
+        fields: {
+          lessonId: str("lesson"), title: str("Kotlin"), body: str("Read chapter 2"), type: str(type),
+          due: { timestampValue: new Date(Date.now() + 86400000).toISOString() },
+          students: { arrayValue: { values: [str("student")] } },
+        },
+      },
+    };
+    await commit("student", [coursework], 403);
+    await commit("teacher", [{ update: { ...coursework.update, fields: {
+      ...coursework.update.fields, students: strings("outsider"),
+    } } }], 403);
+    await commit("teacher", [coursework], 200);
+    assert.equal((await request("student", "/users/teacher/coursework/" + type)).status, 200);
+    assert.equal((await request("outsider", "/users/teacher/coursework/" + type)).status, 403);
+  }
+  const filtered = await request("student", "/users/teacher:runQuery", "POST", {
+    structuredQuery: {
+      from: [{ collectionId: "coursework" }],
+      where: { compositeFilter: { op: "AND", filters: [
+        { fieldFilter: { field: { fieldPath: "lessonId" }, op: "EQUAL", value: str("lesson") } },
+        { fieldFilter: { field: { fieldPath: "students" }, op: "ARRAY_CONTAINS", value: str("student") } },
+      ] } },
+    },
+  });
+  assert.equal(filtered.status, 200);
+  assert.deepEqual(filtered.body.map((entry) => entry.document.name.split("/").pop()).sort(), ["assignment", "exam"]);
+  await commit("teacher", [{ ...members, update: { ...members.update, fields: { students: strings() } } }], 200);
+  assert.equal((await request("student", "/users/teacher/lessons/lesson")).status, 403);
+  assert.equal((await request("student", "/users/teacher/coursework/exam")).status, 403);
+  await commit("teacher", [members], 200);
+  await commit("teacher", [{ delete: doc("users/teacher/students/outsider") }], 403);
+  await commit("teacher", [
+    { delete: doc("users/teacher/students/outsider") },
+    { delete: doc("users/outsider/teachers/teacher") },
+  ], 200);
+  console.log("PASS: Atomic enrollment, assignment and exam writes, recipient query, access denial");
   const path = `users/teacher/announcements/${announcementId}`;
   const draft = {
     update: {
@@ -155,5 +221,39 @@ async function main() {
   assert.equal((await db.doc("users/student/inbox/teacher_" + legacyId).get()).get("type"), "general");
   assert.equal(sent.length, 1);
   console.log("PASS: Firestore authorization, delivery, replay deduplication, and device cleanup (FCM mocked)");
+
+  async function deliverLinked(id, linkKind, linkId, targets) {
+    const path = "users/teacher/announcements/" + id;
+    const ref = db.doc(path);
+    await commit("teacher", [{ ...draft, update: { name: doc(path), fields: {
+      ...draft.update.fields, linkKind: str(linkKind), linkId: str(linkId), targets: strings(...targets),
+    } } }], 200);
+    const before = await ref.get();
+    await commit("teacher", [{ ...queue, update: { ...queue.update, name: doc(path) } }], 200);
+    await deliverAnnouncement.run({ data: { before, after: await ref.get() },
+      params: { teacherUid: "teacher", announcementId: id } });
+    return ref.get();
+  }
+
+  await commit("teacher", enrollment, 200);
+  const linked = await deliverLinked("c".repeat(20), "coursework", "exam", ["student", "outsider"]);
+  assert.equal(linked.get("intendedRecipientCount"), 2);
+  assert.equal(linked.get("recipientCount"), 1);
+  const linkedInbox = (uid, id) => db.doc("users/" + uid + "/inbox/teacher_" + id);
+  assert.equal((await linkedInbox("student", "c".repeat(20)).get()).get("linkId"), "exam");
+  assert.equal((await linkedInbox("outsider", "c".repeat(20)).get()).exists, false);
+  const failed = await deliverLinked("d".repeat(20), "lesson", "lesson", ["outsider"]);
+  assert.equal(failed.get("recipientCount"), 0);
+  assert.equal(failed.get("pushAccepted"), 0);
+  const differentTeacher = "users/otherTeacher/lessons/otherLesson";
+  await db.doc(differentTeacher).set({ name: "Private" });
+  await commit("teacher", [{ ...draft, update: {
+    name: doc("users/teacher/announcements/" + "e".repeat(20)),
+    fields: { ...draft.update.fields, linkKind: str("lesson"), linkId: str("otherLesson") },
+  } }], 403);
+  await teacher.collection("coursework").doc("exam").delete();
+  assert.equal((await linkedInbox("student", "c".repeat(20)).get()).exists, true);
+  assert.equal((await request("student", "/users/teacher/coursework/exam")).status, 403);
+  console.log("PASS: Linked delivery excludes unassigned students, failed history counts, and retained inbox after record removal");
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

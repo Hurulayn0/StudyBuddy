@@ -20,6 +20,8 @@ exports.deliverAnnouncement = onDocumentUpdated({
   const teacher = after.ref.parent.parent;
   const { teacherUid, announcementId } = event.params;
   const inboxId = `${teacherUid}_${announcementId}`;
+  const linkKind = after.get("linkKind");
+  const linkId = after.get("linkId");
   const recipients = await db.runTransaction(async (tx) => {
     const current = await tx.get(after.ref);
     if (current.get("status") !== "queued") return null;
@@ -64,8 +66,20 @@ exports.deliverAnnouncement = onDocumentUpdated({
         const [profile, teacherProfile, assignment, existing] = await Promise.all([
           tx.get(student), tx.get(teacher), tx.get(teacher.collection("students").doc(uid)), tx.get(inbox),
         ]);
-        const allowed = profile.get("role") === "student" &&
+        let allowed = profile.get("role") === "student" &&
           teacherProfile.get("role") === "teacher" && assignment.exists;
+        if (allowed && linkKind) {
+          let lessonId = linkId;
+          if (linkKind === "coursework") {
+            const coursework = await tx.get(teacher.collection("coursework").doc(linkId));
+            lessonId = coursework.get("lessonId");
+            allowed = (coursework.get("students") ?? []).includes(uid);
+          }
+          if (allowed && lessonId) {
+            const lesson = await tx.get(teacher.collection("lessons").doc(lessonId));
+            allowed = (lesson.get("students") ?? []).includes(uid);
+          } else allowed = false;
+        }
         if (!allowed) return { received: Number(existing.exists), send: false };
         if (!existing.exists) {
           tx.create(inbox, {
@@ -74,6 +88,7 @@ exports.deliverAnnouncement = onDocumentUpdated({
             type: after.get("type") ?? "general",
             sentAt: after.get("sentAt"),
             teacherUid,
+            ...(linkKind ? { linkKind, linkId } : {}),
           });
         }
         return { received: 1, send: true };
@@ -95,6 +110,7 @@ exports.deliverAnnouncement = onDocumentUpdated({
 
   await after.ref.update({
     status: "delivered",
+    intendedRecipientCount: recipients.length,
     recipientCount: results.reduce((sum, item) => sum + item.received, 0),
     pushAccepted: results.reduce((sum, item) => sum + item.accepted, 0),
     pushUnconfirmed: results.reduce((sum, item) => sum + item.unconfirmed, 0),
@@ -111,6 +127,7 @@ function earliest(dates) {
 }
 
 async function sendToDevice(uid, inboxId, device, attempts) {
+  if (process.env.FUNCTIONS_EMULATOR === "true") return { status: "localOnly" };
   const attemptId = createHash("sha256").update(JSON.stringify([uid, device.id])).digest("hex");
   const attempt = attempts.doc(attemptId);
   const claim = await db.runTransaction(async (tx) => {

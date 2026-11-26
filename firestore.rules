@@ -8,6 +8,13 @@ service cloud.firestore {
       return owns(uid) &&
         get(/databases/$(database)/documents/users/$(uid)).data.role == role;
     }
+    function enrolled(teacher) {
+      return request.auth != null && hasRole(request.auth.uid, 'student') &&
+        exists(/databases/$(database)/documents/users/$(teacher)/students/$(request.auth.uid));
+    }
+    function lessonMembers(teacher, lesson) {
+      return get(/databases/$(database)/documents/users/$(teacher)/lessons/$(lesson)).data.get('students', []);
+    }
 
     match /users/{uid} {
       allow get: if owns(uid);
@@ -15,17 +22,49 @@ service cloud.firestore {
 
       match /students/{studentUid} {
         allow read: if hasRole(uid, 'teacher');
+        allow create, update: if hasRole(uid, 'teacher') &&
+          get(/databases/$(database)/documents/users/$(studentUid)).data.role == 'student' &&
+          request.resource.data.keys().hasOnly([]) &&
+          existsAfter(/databases/$(database)/documents/users/$(studentUid)/teachers/$(uid));
+        allow delete: if hasRole(uid, 'teacher') &&
+          !existsAfter(/databases/$(database)/documents/users/$(studentUid)/teachers/$(uid));
       }
       match /teachers/{teacherUid} {
         allow read: if hasRole(uid, 'student');
+        allow create, update: if hasRole(teacherUid, 'teacher') &&
+          get(/databases/$(database)/documents/users/$(uid)).data.role == 'student' &&
+          request.resource.data.keys().hasOnly([]) &&
+          existsAfter(/databases/$(database)/documents/users/$(teacherUid)/students/$(uid));
+        allow delete: if hasRole(teacherUid, 'teacher') &&
+          !existsAfter(/databases/$(database)/documents/users/$(teacherUid)/students/$(uid));
+      }
+
+      match /coursework/{id} {
+        allow read: if hasRole(uid, 'teacher') || (enrolled(uid) &&
+          request.auth.uid in resource.data.students &&
+          request.auth.uid in lessonMembers(uid, resource.data.lessonId));
+        allow create: if hasRole(uid, 'teacher') &&
+          request.resource.data.keys().hasOnly(['lessonId', 'title', 'body', 'type', 'due', 'students']) &&
+          request.resource.data.lessonId is string &&
+          exists(/databases/$(database)/documents/users/$(uid)/lessons/$(request.resource.data.lessonId)) &&
+          request.resource.data.type in ['assignment', 'exam'] &&
+          request.resource.data.title is string && request.resource.data.title.size() > 0 &&
+          request.resource.data.title.size() <= 120 &&
+          request.resource.data.body is string && request.resource.data.body.size() > 0 &&
+          request.resource.data.body.size() <= 2000 &&
+          request.resource.data.due is timestamp && request.resource.data.due > request.time &&
+          request.resource.data.students is list && request.resource.data.students.size() > 0 &&
+          request.resource.data.students.size() <= 200 &&
+          request.resource.data.students.hasOnly(lessonMembers(uid, request.resource.data.lessonId));
       }
       match /lessons/{lessonId} {
-        allow read: if hasRole(uid, 'teacher') || (request.auth != null &&
-          hasRole(request.auth.uid, 'student') &&
-          exists(/databases/$(database)/documents/users/$(uid)/students/$(request.auth.uid)));
+        allow read: if hasRole(uid, 'teacher') || (enrolled(uid) &&
+          request.auth.uid in resource.data.students);
         allow delete: if hasRole(uid, 'teacher');
         allow create, update: if hasRole(uid, 'teacher') &&
-          request.resource.data.keys().hasOnly(['name','teacher','room','start','end']) &&
+          request.resource.data.keys().hasOnly(['name','teacher','room','start','end','students']) &&
+          request.resource.data.get('students', []) is list &&
+          request.resource.data.get('students', []).size() <= 200 &&
           request.resource.data.name is string && request.resource.data.name.size() > 0 &&
           request.resource.data.teacher is string && request.resource.data.room is string &&
           request.resource.data.start is int && request.resource.data.end is int &&
@@ -46,7 +85,14 @@ service cloud.firestore {
         allow read: if hasRole(uid, 'teacher');
         allow create: if hasRole(uid, 'teacher')
           && id.matches('[A-Za-z0-9]{20}')
-          && request.resource.data.keys().hasOnly(['title', 'body', 'type', 'status', 'createdAt', 'targets'])
+          && request.resource.data.keys().hasOnly(['title', 'body', 'type', 'status', 'createdAt', 'targets', 'linkKind', 'linkId'])
+          && ((!('linkKind' in request.resource.data) && !('linkId' in request.resource.data)) ||
+            (request.resource.data.linkId is string &&
+             request.resource.data.linkId.matches('[A-Za-z0-9_-]{1,128}') &&
+             ((request.resource.data.linkKind == 'lesson' &&
+               exists(/databases/$(database)/documents/users/$(uid)/lessons/$(request.resource.data.linkId))) ||
+              (request.resource.data.linkKind == 'coursework' &&
+               exists(/databases/$(database)/documents/users/$(uid)/coursework/$(request.resource.data.linkId))))))
           && (!('targets' in request.resource.data) || (request.resource.data.targets is list &&
             request.resource.data.targets.size() > 0 && request.resource.data.targets.size() <= 200))
           && request.resource.data.get('type', 'general') in ['general', 'assignment', 'exam']

@@ -78,7 +78,7 @@ class MainActivity : ComponentActivity() {
 private fun StudyBuddyApp() {
     val context = LocalContext.current
     val auth = remember(context) {
-        if (FirebaseConnection.initialize(context)) FirebaseAuth.getInstance() else null
+        if (FirebaseConnection.initialize(context)) FirebaseConnection.auth() else null
     }
     val session = rememberAccountSession(auth)
     var selectedRole by rememberSaveable { mutableStateOf<AccountRole?>(null) }
@@ -94,7 +94,9 @@ private fun StudyBuddyApp() {
     val uid = session.user?.uid
     if (uid != null && session.role != null) com.studybuddy.app.school.LessonSync(uid, session.role == AccountRole.TEACHER)
     LaunchedEffect(uid, session.role) {
-        if (uid != null && session.role != null) DeviceRegistration.refresh(context.applicationContext, uid)
+        if (!BuildConfig.USE_FIREBASE_EMULATORS && uid != null && session.role != null) {
+            DeviceRegistration.refresh(context.applicationContext, uid)
+        }
     }
     when {
         uid == null -> AccountLogin(auth) { selectedRole = it }
@@ -144,12 +146,12 @@ private fun StudentApp(uid: String, studentName: String, onSignOut: () -> Unit) 
             Brush.verticalGradient(listOf(Color(0xFFFFF0F7), Color(0xFFF3EDFF), Color(0xFFEAF8FF)))
         )
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
             TextButton(onClick = onSignOut, modifier = Modifier.align(Alignment.End)) { Text("Sign out") }
             Column(modifier = Modifier.weight(1f)) {
                 when (screen) {
                     "Home" -> HomePage(studentName, tasks, notices, onAdd = { screen = "Tasks" }, onNotifications = { screen = "Notifications" })
-                    "Tasks" -> TasksPage(tasks, onAdd = { name, course ->
+                    "Tasks" -> TasksPage(uid, tasks, onAdd = { name, course ->
                         val id = TaskStore.preferences(context).getInt("next_id", 4).coerceAtLeast((tasks.maxOfOrNull { it.id } ?: 0) + 1)
                         TaskStore.preferences(context).edit().putInt("next_id", id + 1).commit()
                         TaskStore.save(context, tasks + StudyTask(id, name, course))
@@ -200,7 +202,7 @@ private fun AccountLogin(auth: FirebaseAuth?, onRoleSelected: (AccountRole) -> U
             OutlinedTextField(
                 value = email,
                 onValueChange = { email = it },
-                label = { Text("E-posta") },
+                label = { Text("Email") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                 enabled = !busy,
                 singleLine = true,
@@ -308,7 +310,7 @@ private fun HomePage(name: String, tasks: List<StudyTask>, notices: List<Notice>
 }
 
 @Composable
-private fun TasksPage(tasks: List<StudyTask>, onAdd: (String, String) -> Unit, onToggle: (Int, Boolean) -> Unit, onDelete: (Int) -> Unit) {
+private fun TasksPage(uid: String, tasks: List<StudyTask>, onAdd: (String, String) -> Unit, onToggle: (Int, Boolean) -> Unit, onDelete: (Int) -> Unit) {
     var dialog by remember { mutableStateOf(false) }
     var taskName by remember { mutableStateOf("") }
     var course by remember { mutableStateOf("") }
@@ -320,6 +322,7 @@ private fun TasksPage(tasks: List<StudyTask>, onAdd: (String, String) -> Unit, o
         }
         Spacer(Modifier.height(17.dp))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item { com.studybuddy.app.school.StudentCoursework(uid) }
             items(tasks, key = { it.id }) { task ->
                 PrettyCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -378,11 +381,15 @@ private fun NotificationsPage(uid: String, announcements: List<Announcement>, an
             onPlanReminder = { id -> reminderTaskId = id; showReminder = true }
         )
         if (showReminder) {
-            ModalBottomSheet(onDismissRequest = { showReminder = false }, containerColor = Paper) {
-                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
-                    TaskReminderCard(tasks, reminderTaskId)
-                }
-            }
+            AlertDialog(
+                onDismissRequest = { showReminder = false },
+                text = {
+                    Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                        TaskReminderCard(tasks, reminderTaskId)
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showReminder = false }) { Text("Close") } },
+            )
         }
     }
 }
@@ -395,8 +402,9 @@ private fun TaskReminderCard(tasks: List<StudyTask>, initialTaskId: Int? = null)
     var selectedTaskId by remember { mutableStateOf(initialTaskId ?: activeTasks.firstOrNull()?.id) }
     var expanded by remember { mutableStateOf(false) }
     val selectedTask = activeTasks.firstOrNull { it.id == selectedTaskId }
-    var chosenTime by remember {
-        mutableLongStateOf(Calendar.getInstance().apply { add(Calendar.MINUTE, 10) }.timeInMillis)
+    val savedTime = selectedTask?.let { TaskStore.preferences(context).getLong("alarm_${it.id}", 0) } ?: 0L
+    var chosenTime by remember(selectedTaskId) {
+        mutableLongStateOf(savedTime.takeIf { it > 0 } ?: (System.currentTimeMillis() + 600_000L))
     }
     val formattedTime = remember(chosenTime) {
         SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()).format(chosenTime)
@@ -498,6 +506,10 @@ private fun TaskReminderCard(tasks: List<StudyTask>, initialTaskId: Int? = null)
             colors = ButtonDefaults.buttonColors(containerColor = Purple),
             shape = RoundedCornerShape(15.dp)
         ) { Text("Save reminder") }
+        if (selectedTask != null) TextButton(onClick = {
+            com.studybuddy.app.notifications.TaskNotifications.cancel(context, selectedTask.id)
+            feedback = "Reminder canceled."
+        }) { Text("Cancel task reminder") }
         if (feedback.isNotBlank()) Text(feedback, color = Purple, modifier = Modifier.padding(top = 12.dp))
         Spacer(Modifier.height(8.dp))
         Text(
@@ -514,7 +526,7 @@ private fun AdminPage(uid: String, onSignOut: () -> Unit) {
     var screen by rememberSaveable { mutableStateOf("Home") }
     val screenState = rememberSaveableStateHolder()
 
-    Column(Modifier.fillMaxSize().background(
+    Column(Modifier.fillMaxSize().statusBarsPadding().background(
         Brush.verticalGradient(listOf(Color(0xFFFFF0F7), Color(0xFFF3EDFF), Color(0xFFEAF8FF)))
     )) {
         TextButton(onClick = onSignOut, modifier = Modifier.align(Alignment.End)) { Text("Sign out") }

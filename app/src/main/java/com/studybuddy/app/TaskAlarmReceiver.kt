@@ -12,7 +12,10 @@ class TaskAlarmReceiver : BroadcastReceiver() {
             return
         }
         val id = intent.getIntExtra("task_id", -1)
-        TaskStore.preferences(context).edit().remove("alarm_$id").apply()
+        val prefs = TaskStore.preferences(context)
+        val scheduledAt = prefs.getLong("alarm_$id", 0)
+        if (scheduledAt == 0L || scheduledAt > System.currentTimeMillis()) return
+        prefs.edit().remove("alarm_$id").apply()
         val task = TaskStore.load(context).firstOrNull { it.id == id && !it.done } ?: return
         TaskNotifications.show(context, task)
     }

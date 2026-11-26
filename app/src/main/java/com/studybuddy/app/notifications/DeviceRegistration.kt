@@ -26,16 +26,17 @@ internal object DeviceRegistration {
     }
 
     fun tokenChanged(context: Context, token: String) {
+        if (com.studybuddy.app.BuildConfig.USE_FIREBASE_EMULATORS) return
         // FirebaseMessagingService callbacks run on a worker thread.
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             generation++
-            val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return@post
+            val uid = FirebaseConnection.auth().currentUser?.uid ?: return@post
             register(context, uid, token)
         }
     }
 
     private fun register(context: Context, uid: String, token: String) {
-        if (signingOut || FirebaseAuth.getInstance().currentUser?.uid != uid) return
+        if (signingOut || FirebaseConnection.auth().currentUser?.uid != uid) return
         userDocument(uid).collection("devices").document(deviceId(context))
             .set(mapOf("token" to token, "updatedAt" to FieldValue.serverTimestamp()))
     }

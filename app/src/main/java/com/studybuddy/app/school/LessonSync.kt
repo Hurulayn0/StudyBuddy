@@ -15,7 +15,9 @@ internal fun LessonSync(uid: String, isTeacher: Boolean) {
         val subscriptions = mutableMapOf<String, ListenerRegistration>()
         var active = true
         fun observe(teacher: String) {
-            subscriptions[teacher] = userDocument(teacher).collection("lessons").addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+            val lessonsQuery = userDocument(teacher).collection("lessons")
+            val query = if (isTeacher) lessonsQuery else lessonsQuery.whereArrayContains("students", uid)
+            subscriptions[teacher] = query.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
                 if (!active || teacher !in subscriptions) return@addSnapshotListener
                 if (error?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
                     SchoolSchedule.sync(context, uid, teacher, emptyList())
@@ -25,7 +27,7 @@ internal fun LessonSync(uid: String, isTeacher: Boolean) {
                     SchoolLesson(0, doc.getString("name") ?: return@mapNotNull null,
                         doc.getString("teacher").orEmpty(), doc.getString("room").orEmpty(),
                         doc.getLong("start") ?: return@mapNotNull null, doc.getLong("end") ?: return@mapNotNull null,
-                        cloudId = "$teacher/${doc.id}", owner = uid)
+                        cloudId = "$teacher/${doc.id}", owner = uid, scopeVerified = true)
                 }
                 SchoolSchedule.sync(context, uid, teacher, lessons)
             }
