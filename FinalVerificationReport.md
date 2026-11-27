@@ -1,3 +1,55 @@
+# StudyBuddy — Türkiye saati, tam öğrenci listesi ve iki emülatörde canlı test
+
+27 Kasım 2026 · b0520bf üzerine yapılan öğrenci seçimi ve iki emülatör güncellemesi.
+
+**İstenen iki emülatör akışı PASS.** Android 14 üzerinde iki ayrı temiz AVD: StudyBuddyTeacherDemo / emulator-5556 ve StudyBuddyStudentDemo / emulator-5558. Önceden açık kullanıcı oturumları bulunan Pixel cihazlarına ait veriler silinmedi. İki deneme cihazında Europe/Istanbul, UTC+3, otomatik saat ve 24 saat gösterimi ayarlandı. Son canlı koşuda her iki cihazın bilgisayara göre saat farkı yaklaşık 1 saniye idi; Windows saati değiştirilmedi.
+
+## Öğrenci seçimi
+
+StudentChecklist içindeki arama metin alanı kaldırıldı. Select Students açıldığında sunucudaki etkin, öğrenci rolü hazırlanmış kayıtların tümü ad/e-posta etiketleriyle listelenir. UID veya isim yazılmaz; kutucuklarla ya da Select All ile seçim yapılır. Ödev/sınav ve duyuru seçicilerinde mevcut ders/alıcı yetki kapsamı korunur. Test için eklenen iki öğrenci ve mevcut öğrenci birlikte listede görüldü; yeni öğrencinin kutucuğu seçilerek gerçek UID'si derse kaydedildi.
+
+## Gerçek canlı doğrulama
+
+- Öğretmen kendi Android ekranında Manage lessons → Select Students → kutucuk → Save students → New announcement → Send Now akışını tamamladı. Bu koşu öğretmen yazılarını REST ile taklit etmedi; gerçek Compose ekranındaki kontroller kullanıldı.
+- Öğrenci diğer emülatörde farklı Firebase Auth oturumunda otomatik FCM cihaz kaydını yaptı.
+- Ücretsiz masaüstü göndericisi yalnız yalıtılmış öğretmenin kuyruğunu işledi; 1 alıcı / 1 gerçek FCM kabulü doğrulandı. Mevcut kullanıcılara test mesajı gönderilmedi.
+- Öğrenci Android sistem panelinde tek bildirim aldı. Sistem bildirimine gerçek panel dokunmasıyla duyuru ve bağlı ders birlikte açıldı.
+- Listede bulunan fakat seçilmeyen ikinci deneme öğrencisinin gelen kutusu boş kaldı.
+- Geçici öğretmen ve iki öğrenci hesabı, yalnız onlara ait belgeler ve ilişkiler temizlendi. Dizin tekrar gerçek öğrencilere eşitlendi; gizli oturum dosyası kaldırıldı.
+- Debug/test APK derlemesi, 10 JVM testi ve lint geçti. Yeni iki cihaz Android testleri ve canlı akış geçti. Önceki Android 17 toplu test sınırlaması bu çalışma ile çözülmüş sayılmaz.
+
+## Emülatörün pencere sorunu
+
+Klasik emülatör Qt penceresi önceki çökme raporu/grafik aşamasında çalışmadı. Gerçek Android Emulator süreçleri -no-window, SwiftShader ve Vulkan kapalı olarak çalıştırıldı; resmî scrcpy v5.0.1 ile iki canlı ekran yan yana açıldı. Resmî ZIP için GitHub varlık SHA-256 değeri doğrulandı; araç yalnız Git'in yok saydığı .local-tools altında tutuluyor. Yeni ücretli hizmet veya Windows güvenlik değişikliği yapılmadı.
+
+İlk temiz açılışta öğretmen cihazında System UI yanıt vermiyor uyarısı görüldü. Sistem arayüzü kapatılıp yeniden başlatıldı; uygulama verisi silinmedi. Son tekrarın öğrenci listesi ekran görüntüsü bu uyarı olmadan incelendi. Testlerde Firebase Auth önbelleğinin geç yüklenmesi nedeniyle cleanup/prepare aşamasına başlangıç ve yazım beklemesi eklendi; yalnız sbdual_ biçimindeki kendi geçici test oturumlarının temizliği açık test yapılandırmasıyla yapılır. Gerçek kullanıcı oturumları değiştirilmez.
+
+Start-TwoEmulators.cmd iki deneme telefonunu yeniden açar ve yereldeki güncel APK'yı kurar. Start-FreeSender.cmd bildirim teslimi için açık kalmalıdır. Ayrıntılar TWO_DEVICE_DEMO_TR.md içinde.
+
+Kanıtlar: verification/two-device-live-result.json, two-device-live-log.txt, two-device-teacher-send.txt, two-device-student-prepare.txt, two-device-teacher-cleanup.txt, two-device-student-cleanup.txt, two-device-student-list.png, two-device-student-opened-lesson.png, two-device-launcher-check.txt, two-device-final-screens.json, two-device-build.txt. Ekran görüntüleri ve kişisel ham çıktılar yereldir.
+
+<details>
+<summary>Önceki raporlar (güncel sonuçlar yukarıdadır)</summary>
+
+# StudyBuddy — Select Students canlı kurulum düzeltmesi
+
+27 Kasım 2026 · Kaynak main: b0520bf
+
+**Sorunun kaynağı:** Arkadaşın öğrenci dizini kodunu eklemişti fakat canlı kurallar yeni directories/students yolunu içermiyordu ve ilk dizin eşitlemesi yapılmamıştı. UID'nin elle girilmesi gereken bir istemci sorunu yerine canlı kurulum eksikliği bulundu.
+
+**Uygulanan düzeltme:** Ücretsiz Firestore kuralları ve indeksleri yayımlandı. Start-FreeSender.ps1 -SyncDirectoryOnly ile ilk dizin eşitlemesi yapıldı. UID, etkin Firebase Auth hesabıyla yönetici tarafından atanmış student rolü eşleştirilerek otomatik alınıyor; kullanıcıdan UID yazması istenmiyor. Yetkili öğretmen ad/e-posta üzerinden seçim yapabilir. Android istemcisinin tüm users koleksiyonunu listelemesine veya rollerini değiştirmesine izin verilmedi.
+
+Canlı salt okunur kontrolde 1 uygun öğrenci ve 1 dizin kaydı bulundu; eksik UID, beklenmeyen UID veya e-posta uyuşmazlığı 0. Canlı kurallar yerel dosyayla eşleşiyor; billingEnabled=false. Yeni Auth hesabı yalnız açılınca rol ataması otomatik yapılmaz; güvenilir yönetici student rolünü hazırladıktan sonra açık masaüstü göndericisi yaklaşık beş dakikalık taramada hesaba ait UID'yi dizine ekler.
+
+**Doğrulama:** Auth/Firestore emülatöründe sekiz test grubu PASS. Güncel debug APK, 10 JVM testi ve lint PASS. Canlı mobil öğretmen hesabıyla seçme/kaydetme bu oturumda tekrar yürütülmedi; kullanıcı hesabının parolası alınmadı veya değiştirilmedi. Son APK emülatöre kurulmak üzere hazırlandı. Yeni kontrol tests/live-student-directory-check.cjs yalnız okur ve rapora kimlik/e-posta yazmaz.
+
+Kanıtlar: verification/student-selection-backend-tests.txt, student-directory-deploy.txt, student-directory-live-sync.txt, student-directory-live-check.json, student-selection-android-build.txt.
+
+Bu oturumda yeni GitHub push yapılmadı. Önceki rapor aşağıda tarihsel olarak korunmuştur.
+
+<details>
+<summary>Önceki rapor</summary>
+
 # StudyBuddy – otomatik öğrenci dizini
 
 27 Kasım 2026 · `studybuddy-78253`
@@ -451,6 +503,10 @@ Instrumentation, uygulama koduyla gönderilen bildirimin gerçek Android `Notifi
 Canlı ortamda Email/Password sağlayıcısını, ayrı Teacher ve Student test kullanıcılarını, rol belgelerini, FCM HTTP v1 API'sini ve çalışma zamanı servis hesabının izinlerini kontrol et. Firestore kuralları ile `deliverAnnouncement` işlevinin dağıtımı için proje sahibi onayı gerekli. Functions dağıtımı için Firebase Blaze gerekir. Dağıtım sonrası iki test hesabıyla ön plan, arka plan, sistem paneli, bildirime dokunma ve FCM kabulünü ayrı ayrı izle. [Firebase dağıtım belgeleri](https://firebase.google.com/docs/functions/get-started)
 
 Android 14 ve sonrasında tam alarm özel erişimi yeni kurulumlarda varsayılan olarak kapalı olabilir. Yaklaşık alarm gecikebilir. Bildirim teslimini seçilen saniyeye kadar garanti eden bir cihaz testi yapılmadı. [Android tam alarm belgeleri](https://developer.android.com/about/versions/14/changes/schedule-exact-alarms)
+
+</details>
+
+</details>
 
 </details>
 

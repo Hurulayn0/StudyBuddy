@@ -60,11 +60,11 @@ class EmulatorWorkflowTest {
         waitText("Device verification course")
         click("Select Students")
         click("Deselect All")
-        compose.onNodeWithText("Search by name or email").performTextInput("student-device@example.test")
-        compose.onNode(isToggleable()).performScrollTo().performClick()
+        compose.onNodeWithText("Search by name or email").assertDoesNotExist()
+        compose.onNodeWithTag("student-device_student").performScrollTo().performClick()
         click("Deselect All")
         click("Select All")
-        compose.onNodeWithText("Search by name or email").performTextReplacement("")
+        compose.onNodeWithText("Second student").assertExists()
         screenshot("teacher-course-membership")
         click("Save students")
         compose.waitUntil(15_000) { compose.onAllNodesWithText("Cancel").fetchSemanticsNodes().isEmpty() }
@@ -86,8 +86,8 @@ class EmulatorWorkflowTest {
         compose.onNodeWithText("Title").performScrollTo().performTextInput(lessonAnnouncementTitle)
         compose.onNodeWithText("Description").performScrollTo().performTextInput("Sent from Lesson Management")
         click("Selected Students")
-        compose.onNodeWithText("Search by name or email").performScrollTo().performTextInput("student-device@example.test")
-        compose.onNode(isToggleable()).performScrollTo().performClick()
+        compose.onNodeWithText("Search by name or email").assertDoesNotExist()
+        compose.onNodeWithTag("student-device_student").performScrollTo().performClick()
         click("Send Now")
         compose.waitUntil(15_000) {
             compose.onAllNodesWithText(lessonAnnouncementTitle).fetchSemanticsNodes().size >= 2

@@ -1,0 +1,16 @@
+[
+  {
+    "device": "emulator-5556",
+    "loginScreenVisible": true,
+    "systemUiWarning": false,
+    "timezone": "Europe/Istanbul",
+    "clock": "2026-11-27T14:19:35+0300"
+  },
+  {
+    "device": "emulator-5558",
+    "loginScreenVisible": true,
+    "systemUiWarning": false,
+    "timezone": "Europe/Istanbul",
+    "clock": "2026-11-27T14:19:37+0300"
+  }
+]

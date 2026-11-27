@@ -28,6 +28,16 @@ class LivePushRegistrationTest {
         val configFile = File(directory, "live-config.json")
         val config = JSONObject(configFile.readText())
         val auth = FirebaseConnection.auth()
+        // A fresh instrumentation process may still be restoring the encrypted Auth cache.
+        instrumentation.waitForIdleSync()
+        android.os.SystemClock.sleep(1500)
+        val previous = auth.currentUser?.uid
+        if (config.optBoolean("clearPreviousDemoSession") && previous != null &&
+            previous != config.getString("uid") &&
+            previous.matches(Regex("sbdual_[a-f0-9]{16}_(teacher|student|otherStudent)"))) {
+            instrumentation.runOnMainSync { auth.signOut() }
+            android.os.SystemClock.sleep(1500)
+        }
         if (args.getString("livePhase") == "cleanup") {
             val done = CountDownLatch(1)
             if (auth.currentUser?.uid == config.getString("uid")) {
@@ -36,6 +46,9 @@ class LivePushRegistrationTest {
                 // The host also removes only the isolated test documents and account.
                 instrumentation.runOnMainSync { auth.signOut() }
             }
+            instrumentation.waitForIdleSync()
+            android.os.SystemClock.sleep(1500)
+            assertNull("Isolated session must be signed out", auth.currentUser)
             File(directory, "registration.json").delete()
             configFile.delete()
             return

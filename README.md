@@ -2,7 +2,7 @@
 
 ## Teacher directory, lesson history and Spark delivery
 
-Open **Teacher Home → Manage lessons → Select Students** to search all active student profiles by name or email, select individual students or use **Select All**, and save lesson membership. Uncheck a student and save to remove them from the lesson. Teacher Home announcement audiences remain scoped to the teacher's roster and any linked lesson or coursework. The count is shown before submission.
+Open **Teacher Home → Manage lessons → Select Students** to see all active registered student profiles automatically, select their checkboxes or use **Select All** (no name, email or UID entry), and save lesson membership. Uncheck a student and save to remove them from the lesson. Teacher Home announcement audiences remain scoped to the teacher's roster and any linked lesson or coursework. The count is shown before submission.
 
 From Lesson Management, use **New assignment**, **New exam**, or **New announcement**. The lesson shows coursework, announcements, and notification history as they update. Editing or deleting coursework leaves its sent announcement and student inbox history available. Newly created coursework and its notification share an ID and are committed together.
 
@@ -13,7 +13,7 @@ From Lesson Management, use **New assignment**, **New exam**, or **New announcem
 1. Keep the existing Spark project. In Authentication, verify Email/Password is enabled and the intended users exist. In Firestore, verify that their `users/{uid}` documents have the correct administrator-assigned `role`.
 2. Provision each student through the existing trusted onboarding process. The student needs an enabled Firebase Authentication account and a server-managed `users/{uid}.role = "student"` profile. The Android app signs in existing accounts. Auth-only accounts remain unclassified until their role is provisioned.
 3. After deployment approval, publish `firestore.rules` and `firestore.indexes.json`. Wait for the `announcements` index on `status` and `scheduledFor` to be ready. The existing coursework index is still used.
-4. On a trusted online computer, run `Start-FreeSender.ps1 -CheckOnly` to verify Firestore connectivity. After approval, run `Start-FreeSender.ps1 -SyncDirectoryOnly` to populate `directories/students` without processing notifications. The sender needs Firestore access, read access to Firebase Auth users, and permission to send FCM HTTP v1 messages. Start the updated sender normally for a refresh at startup and about every five minutes while it is online. Teachers can then search the synchronized name and email fields. The worker removes deleted, disabled and no-longer-student accounts on the next successful sync.
+4. On a trusted online computer, run `Start-FreeSender.ps1 -CheckOnly` to verify Firestore connectivity. After approval, run `Start-FreeSender.ps1 -SyncDirectoryOnly` to populate `directories/students` without processing notifications. The sender needs Firestore access, read access to Firebase Auth users, and permission to send FCM HTTP v1 messages. Start the updated sender normally for a refresh at startup and about every five minutes while it is online. Teachers can then see all synchronized students in the checklist, with names and email addresses shown as labels. The worker removes deleted, disabled and no-longer-student accounts on the next successful sync.
 5. Verify the updated Android app using a teacher, a selected student, and an unselected student. Test notification permission, system notification delivery, and opening the linked content in foreground, background, and after normal process exit.
 
 See [FinalVerificationReport.md](FinalVerificationReport.md) for current test status and deployment dependencies.
@@ -34,7 +34,7 @@ Open this directory in Android Studio. Use the bundled JDK, the checked-in Gradl
 
 Enable Email/Password under Firebase Authentication. Create separate test accounts in the console. In Firestore create `users/{uid}` with string role `teacher` or `student`. For a teacher's roster, create `users/{teacherUid}/students/{studentUid}` and the matching `users/{studentUid}/teachers/{teacherUid}` document. Remove both documents when removing a student from the roster. Keep credentials outside the repository.
 
-Teachers can add an existing student by UID in **Home → Manage lessons**, then use **Assign students** on each lesson. The teacher roster supplies the candidates. Per-lesson assignments control access. **New assignment** and **New exam** accept recipients from that lesson. Students see authorized records in **Tasks**.
+Teachers open **Home → Manage lessons → Select Students** to choose from the synchronized student directory. No UID entry is required. Per-lesson assignments control access. **New assignment** and **New exam** accept recipients from that lesson. Students see authorized records in **Tasks**.
 
 Existing roster, lesson and coursework documents keep their paths and IDs. Review the actual roster for each existing lesson and save it using **Assign students**. A lesson without a saved list is private to its teacher until someone is assigned. Existing coursework becomes visible again when the student belongs to both its original recipient list and the current lesson. The announcement composer can optionally link a lesson, assignment or exam.
 
@@ -91,3 +91,9 @@ Real Google FCM transport passed foreground, background, duplicate and closed-pr
 Backend dependencies now audit with zero vulnerabilities on Node 22. Android 17 targeted tests passed six cases, but full batches were killed by Android lowmemorykiller under emulator memory pressure (including a temporary 3 GB retry); they are not passing runs. See FinalVerificationReport.md and verification/completion-* for evidence.
 
 `tests/firebase-readiness.cjs` performs read-only checks with the existing Firebase CLI login. `tests/live-push-transport.cjs` creates isolated temporary users, sends real messages only to its own emulator, and cleans them up. Set `FIREBASE_CLI_ROOT` to the installed firebase-tools package directory. Temporary credentials remain in ignored `verification/private/`; use `--cleanup` after an interrupted run. Never commit that directory.
+
+### 27 November live student-directory activation
+The current rules/indexes were deployed on Spark and the first directory sync completed. The read-only live check found one eligible active student, matching UID/email entries and no discrepancies; billing remains disabled. Run tests/live-student-directory-check.cjs with FIREBASE_CLI_ROOT pointing to the installed firebase-tools package to verify this without logging student identities. New accounts require a trusted student role profile and appear after the running sender's next directory sync (about five minutes). See FinalVerificationReport.md for this session's checks.
+
+### Two-emulator presentation
+Use Start-TwoEmulators.cmd for the dedicated teacher and student Android 14 devices, side by side in Europe/Istanbul (UTC+3), with automatic time and a 24-hour clock. See TWO_DEVICE_DEMO_TR.md for setup and the isolated real teacher UI to FCM to student test.

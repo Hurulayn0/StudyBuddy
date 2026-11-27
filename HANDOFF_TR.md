@@ -1,3 +1,9 @@
+## 27 Kasım son güncellemesi
+
+Select Students artık arama/isim/UID girişi olmadan tüm etkin kayıtlı öğrencileri kutucuklu listede gösterir. Canlı öğrenci dizini ve güncel kurallar yayımlandı; plan ücretsiz Spark olarak kaldı. İki temiz Android 14 emülatöründe gerçek öğretmen ekranından seçim ve Send Now, diğer emülatörde gerçek FCM ve bildirime dokunarak bağlı dersin açılması geçti. Seçilmeyen öğrenciye mesaj gitmedi; geçici test hesapları temizlendi.
+
+İki telefon Europe/Istanbul, UTC+3 ve 24 saat gösterimine ayarlandı. Start-TwoEmulators.cmd / Stop-TwoEmulators.cmd ve TWO_DEVICE_DEMO_TR.md eklendi. Ücretsiz scrcpy ekran aracı Git'te yoktur; yeni bilgisayarda rehberdeki resmî sürüm kurulmalıdır. Firebase google-services.json ve hesap bilgileri de paylaşılmadı. Start-FreeSender.cmd bildirimler için açık kalmalı. Android 17 toplu test sınırlaması önceki raporda korunur; iki cihazlı son doğrulama Android 14 üzerindedir.
+
 # StudyBuddy — güncel ekip devir notu
 
 26 Kasım 2026

@@ -9,6 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.firestore.MetadataChanges
@@ -84,15 +85,14 @@ private fun assignLessonStudents(uid: String, lesson: com.google.firebase.firest
 @Composable
 internal fun StudentChecklist(students: List<DirectoryStudent>, selected: Set<String>, enabled: Boolean,
                               onChange: (Set<String>) -> Unit) {
-    var search by remember { mutableStateOf("") }
-    OutlinedTextField(search, { search = it }, label = { Text("Search by name or email") }, singleLine = true)
+    Text("Students (${students.size})")
     Row {
         TextButton(enabled = enabled, onClick = { onChange(students.map { it.id }.toSet()) }) { Text("Select All") }
         TextButton(enabled = enabled, onClick = { onChange(emptySet()) }) { Text("Deselect All") }
     }
-    students.filter { it.label.contains(search.trim(), true) || it.email.contains(search.trim(), true) }.forEach { student ->
+    students.forEach { student ->
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Checkbox(student.id in selected, onCheckedChange = {
+            Checkbox(student.id in selected, modifier = Modifier.testTag("student-${student.id}"), onCheckedChange = {
                 onChange(if (it) selected + student.id else selected - student.id)
             }, enabled = enabled)
             Column {
