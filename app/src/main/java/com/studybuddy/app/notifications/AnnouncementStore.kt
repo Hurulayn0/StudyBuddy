@@ -3,6 +3,9 @@ package com.studybuddy.app.notifications
 import androidx.compose.runtime.*
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.Query
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
 import java.util.Date
 
 internal enum class AnnouncementType(val wireValue: String, val label: String) {
@@ -43,6 +46,11 @@ internal data class Announcement(
 
 internal fun userDocument(uid: String) = FirebaseConnection.firestore().collection("users").document(uid)
 
+internal fun scheduledAnnouncementTime(day: LocalDate, time: LocalTime, zone: ZoneId): Date =
+    Date.from(day.atTime(time).atZone(zone).toInstant())
+
+internal fun Announcement.canHideFromTeacherHistory(): Boolean = status == "delivered" && pushAccepted > 0
+
 internal fun announcementFields(
     title: String, body: String, type: String, recipients: List<String>,
     linkKind: String?, linkId: String?, lessonId: String?, due: Date?,
@@ -54,7 +62,7 @@ internal fun announcementFields(
     put("targets", recipients.distinct())
     put("createdAt", com.google.firebase.firestore.FieldValue.serverTimestamp())
     put("status", if (scheduledFor != null) "scheduled" else if (sendNow) "queued" else "draft")
-    if (sendNow) put("sentAt", com.google.firebase.firestore.FieldValue.serverTimestamp())
+    if (sendNow && scheduledFor == null) put("sentAt", com.google.firebase.firestore.FieldValue.serverTimestamp())
     scheduledFor?.let { put("scheduledFor", it) }
     linkKind?.let { put("linkKind", it) }
     linkId?.let { put("linkId", it) }
@@ -70,7 +78,9 @@ internal fun rememberAnnouncements(uid: String, teacher: Boolean = false): Pair<
         val listener = userDocument(uid).collection(if (teacher) "announcements" else "inbox")
             .orderBy(if (teacher) "createdAt" else "sentAt", Query.Direction.DESCENDING)
             .addSnapshotListener { snapshot, failure ->
-                items = snapshot?.documents?.mapNotNull { it.toAnnouncement() }.orEmpty()
+                items = snapshot?.documents.orEmpty()
+                    .filterNot { teacher && it.getBoolean("hiddenFromTeacherHistory") == true }
+                    .mapNotNull { it.toAnnouncement() }
                 error = if (failure != null) "Couldn't load announcements." else null
             }
         onDispose { listener.remove() }

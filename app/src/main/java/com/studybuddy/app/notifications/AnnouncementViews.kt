@@ -8,6 +8,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
@@ -15,14 +16,22 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
 import com.google.firebase.firestore.FieldValue
 import com.studybuddy.app.school.StudentChecklist
 import com.studybuddy.app.school.rememberTeacherStudents
 import java.text.DateFormat
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZonedDateTime
 import java.util.Calendar
 import java.util.Date
 
@@ -35,7 +44,7 @@ internal fun TeacherAnnouncementComposer(uid: String, fixedLessonId: String? = n
     var body by rememberSaveable { mutableStateOf("") }
     var type by rememberSaveable { mutableStateOf(AnnouncementType.GENERAL) }
     val (roster, directoryMessage) = rememberTeacherStudents(uid, enrolledOnly = true)
-    var scheduledFor by remember { mutableStateOf<Date?>(null) }
+    var scheduledTimeMillis by rememberSaveable { mutableStateOf<Long?>(null) }
     var selected by rememberSaveable(uid) { mutableStateOf(arrayListOf<String>()) }
     var audience by rememberSaveable(fixedLessonId) { mutableStateOf(if (fixedLessonId == null) "all" else "lesson") }
     var selectedLink by rememberSaveable(fixedLessonId) { mutableStateOf(fixedLessonId?.let { "lesson/$it" }) }
@@ -90,7 +99,7 @@ internal fun TeacherAnnouncementComposer(uid: String, fixedLessonId: String? = n
                 title = ""
                 body = ""
                 type = AnnouncementType.GENERAL
-                scheduledFor = null
+                scheduledTimeMillis = null
                 onDraftSaved()
             } else feedback = "Couldn't save the announcement."
         }
@@ -143,19 +152,20 @@ internal fun TeacherAnnouncementComposer(uid: String, fixedLessonId: String? = n
             TextButton(enabled = valid, onClick = { save(false) }) { Text("Save draft") }
             Button(enabled = valid, onClick = { save(true) }) { Text("Send Now") }
             TextButton(enabled = valid, onClick = {
-                val date = Calendar.getInstance()
-                DatePickerDialog(context, { _, y, m, d ->
+                val initial = ZonedDateTime.now()
+                DatePickerDialog(context, { _, year, month, day ->
                     TimePickerDialog(context, { _, hour, minute ->
-                        date.set(y, m, d, hour, minute, 0)
-                        date.set(Calendar.MILLISECOND, 0)
-                        scheduledFor = date.time
-                    }, date.get(Calendar.HOUR_OF_DAY), date.get(Calendar.MINUTE), true).show()
-                }, date.get(Calendar.YEAR), date.get(Calendar.MONTH), date.get(Calendar.DAY_OF_MONTH)).show()
+                        scheduledTimeMillis = scheduledAnnouncementTime(
+                            LocalDate.of(year, month + 1, day), LocalTime.of(hour, minute), initial.zone,
+                        ).time
+                    }, initial.hour, initial.minute, true).show()
+                }, initial.year, initial.monthValue - 1, initial.dayOfMonth).show()
             }) { Text("Schedule") }
         }
-        scheduledFor?.let { date ->
+        scheduledTimeMillis?.let { millis ->
+            val date = Date(millis)
             Text("Scheduled for " + formatDate(date) + " (" + java.util.TimeZone.getDefault().id + ")")
-            Text("The desktop sender needs to be online to process this announcement.")
+            Text("Scheduled notification will be sent automatically, even when your computer is offline.")
             TextButton(enabled = valid && date.after(Date()), onClick = { save(false, date) }) { Text("Confirm schedule") }
         }
         if (feedback.isNotBlank()) Text(feedback)
@@ -168,9 +178,11 @@ internal fun TeacherNotificationHistory(uid: String, items: List<Announcement>, 
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var submitting by remember { mutableStateOf(false) }
     var sendError by remember { mutableStateOf(false) }
+    var deleteId by rememberSaveable(uid) { mutableStateOf<String?>(null) }
+    var deleteError by remember(uid) { mutableStateOf(false) }
     val (roster) = rememberTeacherStudents(uid)
     val drafts = items.filter { it.status == "draft" }
-    val history = items.filter { it.status != "draft" }.sortedByDescending { it.submittedAt }
+    val history = items.filter { it.status != "draft" }.sortedByDescending { it.submittedAt ?: it.createdAt }
 
     loadError?.let { Text(it) }
     if (drafts.isNotEmpty()) {
@@ -178,8 +190,36 @@ internal fun TeacherNotificationHistory(uid: String, items: List<Announcement>, 
         drafts.forEach { item -> TeacherHistoryCard(item) { selectedId = item.id; sendError = false } }
     }
     Text(heading, style = MaterialTheme.typography.titleLarge)
+    if (deleteError) Text("Couldn't delete the announcement from your history.", color = MaterialTheme.colorScheme.error)
     if (history.isEmpty() && loadError == null) Text("No announcements have been submitted yet.")
-    history.forEach { item -> TeacherHistoryCard(item) { selectedId = item.id; sendError = false } }
+    history.forEach { item ->
+        key(item.id) {
+            val open = { selectedId = item.id; sendError = false }
+            if (item.canHideFromTeacherHistory()) {
+                DismissibleTeacherHistoryCard(item, onDelete = { deleteId = item.id }, onClick = open)
+            } else {
+                TeacherHistoryCard(item, onClick = open)
+            }
+        }
+    }
+
+    items.firstOrNull { it.id == deleteId && it.canHideFromTeacherHistory() }?.let { item ->
+        AlertDialog(
+            onDismissRequest = { deleteId = null },
+            title = { Text("Delete from history?") },
+            text = { Text("Students will keep this announcement.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteId = null
+                    deleteError = false
+                    userDocument(uid).collection("announcements").document(item.id)
+                        .update("hiddenFromTeacherHistory", true)
+                        .addOnFailureListener { deleteError = true }
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { deleteId = null }) { Text("Cancel") } },
+        )
+    }
 
     items.firstOrNull { it.id == selectedId }?.let { item ->
         AlertDialog(
@@ -235,6 +275,38 @@ internal fun TeacherNotificationHistory(uid: String, items: List<Announcement>, 
 }
 
 @Composable
+private fun DismissibleTeacherHistoryCard(item: Announcement, onDelete: () -> Unit, onClick: () -> Unit) {
+    val requestDelete by rememberUpdatedState(onDelete)
+    val swipe = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
+        if (value == SwipeToDismissBoxValue.Settled) true else {
+            requestDelete()
+            false
+        }
+    })
+    SwipeToDismissBox(
+        state = swipe,
+        modifier = Modifier.clip(CardDefaults.shape).semantics {
+            customActions = listOf(CustomAccessibilityAction("Delete from history") {
+                requestDelete()
+                true
+            })
+        },
+        backgroundContent = {
+            if (swipe.dismissDirection != SwipeToDismissBoxValue.Settled) {
+                Box(
+                    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 16.dp),
+                    contentAlignment = if (swipe.dismissDirection == SwipeToDismissBoxValue.StartToEnd) {
+                        Alignment.CenterStart
+                    } else {
+                        Alignment.CenterEnd
+                    },
+                ) { Text("Delete", color = MaterialTheme.colorScheme.onErrorContainer) }
+            }
+        },
+    ) { TeacherHistoryCard(item, onClick) }
+}
+
+@Composable
 private fun TeacherHistoryCard(item: Announcement, onClick: () -> Unit) {
     Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -253,6 +325,7 @@ private fun formatDate(date: Date): String =
 private fun Announcement.sendDateLabel(): String? = when {
     pushSentAt != null -> "First FCM acceptance " + formatDate(pushSentAt)
     completedAt != null -> "Processed " + formatDate(completedAt)
+    status == "scheduled" && scheduledFor != null -> "Scheduled for " + formatDate(scheduledFor)
     submittedAt != null -> "Submitted " + formatDate(submittedAt)
     createdAt != null -> "Created " + formatDate(createdAt)
     else -> null
@@ -260,8 +333,8 @@ private fun Announcement.sendDateLabel(): String? = when {
 
 internal fun Announcement.deliveryLabel(): String = when (status) {
     "draft" -> "Draft"
-    "queued" -> "Pending · Waiting for the desktop sender"
-    "scheduled" -> "Scheduled · Waiting for the desktop sender"
+    "queued" -> "Pending · Waiting for delivery"
+    "scheduled" -> "Pending · Scheduled"
     "rejected" -> "Failed · Check teacher access and student assignments"
     "delivered" -> when {
         recipientCount == 0L -> "Failed · No eligible recipients"

@@ -1,13 +1,24 @@
 package com.studybuddy.app
 
 import android.graphics.Bitmap
+import android.view.View
+import android.widget.DatePicker
+import android.widget.TimePicker
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.UiController
+import androidx.test.espresso.ViewAction
+import androidx.test.espresso.action.ViewActions.click as tap
+import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
+import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.firestore.Source
 import com.studybuddy.app.notifications.FirebaseConnection
 import java.io.File
+import java.time.ZonedDateTime
+import java.time.temporal.ChronoUnit
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
@@ -76,7 +87,39 @@ class LiveTwoDeviceTeacherTest {
         val sent=Tasks.await(teacher.collection("announcements").whereEqualTo("title",config.getString("title")).get(Source.SERVER),15,TimeUnit.SECONDS).documents.single()
         assertEquals("lesson",sent.getString("linkKind"))
         assertEquals(config.getString("courseId"),sent.getString("linkId"))
-        File(folder,"teacher-result.json").writeText(JSONObject().put("announcementId",sent.id).put("selectedUidMatches",true).toString())
+        val result = JSONObject().put("announcementId", sent.id).put("selectedUidMatches", true)
+        config.optString("scheduleTitle").takeIf { it.isNotBlank() }?.let { title ->
+            click("New announcement")
+            compose.onNodeWithText("Title").performScrollTo().performTextInput(title)
+            compose.onNodeWithText("Description").performScrollTo().performTextInput("Scheduled from the teacher emulator.")
+            click("Schedule")
+            val due = ZonedDateTime.now().plusMinutes(3).truncatedTo(ChronoUnit.MINUTES)
+            setPicker(DatePicker::class.java) { it.updateDate(due.year, due.monthValue - 1, due.dayOfMonth) }
+            onView(withId(android.R.id.button1)).perform(tap())
+            setPicker(TimePicker::class.java) { it.hour = due.hour; it.minute = due.minute }
+            onView(withId(android.R.id.button1)).perform(tap())
+            waitText("Scheduled notification will be sent automatically, even when your computer is offline.")
+            click("Confirm schedule")
+            waitText(title)
+            val scheduled = Tasks.await(teacher.collection("announcements").whereEqualTo("title", title)
+                .get(Source.SERVER), 15, TimeUnit.SECONDS).documents.single()
+            assertEquals("scheduled", scheduled.getString("status"))
+            assertEquals(due.toInstant(), scheduled.getDate("scheduledFor")?.toInstant())
+            assertNull(scheduled.getDate("sentAt"))
+            result.put("scheduledId", scheduled.id).put("scheduledForMillis", due.toInstant().toEpochMilli())
+        }
+        File(folder,"teacher-result.json").writeText(result.toString())
         println("PASS: registered students listed without typing; checkbox saved the correct UID; Send Now used the real teacher UI")
+    }
+
+    private fun <T : View> setPicker(type: Class<T>, update: (T) -> Unit) {
+        onView(isAssignableFrom(type)).perform(object : ViewAction {
+            override fun getConstraints() = isAssignableFrom(type)
+            override fun getDescription() = "Set ${type.simpleName} for the scheduled announcement"
+            override fun perform(controller: UiController, view: View) {
+                update(checkNotNull(type.cast(view)))
+                controller.loopMainThreadUntilIdle()
+            }
+        })
     }
 }

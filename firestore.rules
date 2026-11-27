@@ -169,6 +169,11 @@ service cloud.firestore {
           && request.resource.data.status == 'queued'
           && request.resource.data.sentAt == request.time
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'sentAt']);
+        allow update: if hasRole(uid, 'teacher')
+          && resource.data.status == 'delivered'
+          && resource.data.get('pushAccepted', 0) > 0
+          && request.resource.data.hiddenFromTeacherHistory == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hiddenFromTeacherHistory']);
       }
 
       match /inbox/{id} {
