@@ -21,10 +21,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.google.firebase.FirebaseApp
-import com.google.firebase.auth.FirebaseAuth
 import com.studybuddy.app.AccountRole
 import com.studybuddy.app.rememberAccountSession
 import com.studybuddy.app.ui.theme.StudyBuddyTheme
@@ -36,35 +35,32 @@ class SchoolLessonsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         SchoolSchedule.reconcile(this)
         val requestsTeacherMode = intent.getBooleanExtra("teacher_mode", false)
+        val focusId = intent.getIntExtra("lesson_id", -1)
         setContent {
             StudyBuddyTheme {
-                if (requestsTeacherMode) {
-                    val auth = remember {
-                        if (FirebaseApp.getApps(this).isNotEmpty()) FirebaseConnection.auth() else null
-                    }
-                    val session = rememberAccountSession(auth)
-                    if (session.role == AccountRole.TEACHER) {
-                        LessonsPage(teacherMode = true)
-                    } else {
+                val auth = remember { if (FirebaseConnection.initialize(this)) FirebaseConnection.auth() else null }
+                val session = rememberAccountSession(auth)
+                val uid = session.user?.uid
+                val requiredRole = if (requestsTeacherMode) AccountRole.TEACHER else AccountRole.STUDENT
+                if (uid != null && session.role == requiredRole) {
+                    SchoolLessonsPage(uid, requestsTeacherMode, focusId, onBack = { finish() })
+                } else {
                         Column(Modifier.padding(24.dp)) {
-                            Text(session.message.ifBlank { "Teacher sign-in required." })
+                            Text(session.message.ifBlank { "Sign in to open your lessons." })
                             TextButton(onClick = { finish() }) { Text("Go back") }
                         }
-                    }
-                } else {
-                    LessonsPage(teacherMode = false)
                 }
             }
         }
     }
-    @Composable
-    private fun LessonsPage(teacherMode: Boolean) {
-        val context = this
-        val uid = FirebaseConnection.auth().currentUser?.uid ?: return
+}
+
+@Composable
+internal fun SchoolLessonsPage(uid: String, teacherMode: Boolean, focusId: Int = -1, onBack: (() -> Unit)? = null) {
+        val context = LocalContext.current
         var editing by remember { mutableStateOf<String?>(null) }
         var saving by remember { mutableStateOf(false) }
         val cloud = remember(uid) { com.studybuddy.app.notifications.userDocument(uid).collection("lessons") }
-        val focusId = intent.getIntExtra("lesson_id", -1)
         val prefs = SchoolSchedule.prefs(context)
         var revision by remember { mutableIntStateOf(0) }
         var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -116,9 +112,10 @@ class SchoolLessonsActivity : ComponentActivity() {
             }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
         }
         val purple = Color(0xFF6754A7)
+        val insets = if (onBack != null) Modifier.statusBarsPadding().navigationBarsPadding() else Modifier
         Surface(color = Color(0xFFF6F0FF)) {
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                TextButton(onClick = { finish() }) { Text("‹ Back", color = purple) }
+            Column(Modifier.fillMaxSize().then(insets).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                if (onBack != null) TextButton(onClick = onBack) { Text("‹ Back", color = purple) }
                 Text(if (teacherMode) "Lesson management" else "My lessons", style = MaterialTheme.typography.headlineMedium, color = Color(0xFF392D57))
                 if (teacherMode) Button(onClick = { editing = null; name = ""; adding = !adding }, modifier = Modifier.fillMaxWidth()) { Text(if (adding) "Close form" else "+ Add lesson") }
                 if (adding && teacherMode) Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = Color.White)) {
@@ -129,14 +126,13 @@ class SchoolLessonsActivity : ComponentActivity() {
                         OutlinedButton(onClick = { pick(start) { start = it } }, modifier = Modifier.fillMaxWidth()) { Text("Starts · ${SchoolSchedule.time(start)}") }
                         OutlinedButton(onClick = { pick(end) { end = it } }, modifier = Modifier.fillMaxWidth()) { Text("Ends · ${SchoolSchedule.time(end)}") }
                         Button(onClick = {
-                            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                             else save()
                         }, modifier = Modifier.fillMaxWidth()) { Text("Save lesson") }
                     }
                 }
                 if (message.isNotBlank()) Text(message, color = purple)
-                if (Build.VERSION.SDK_INT >= 31 && !SchoolSchedule.exactAllowed(context)) TextButton(onClick = { startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName"))) }) { Text("Exact alarm access") }
-                TextButton(onClick = { startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)) }) { Text("Notification settings") }
+                if (Build.VERSION.SDK_INT >= 31 && !SchoolSchedule.exactAllowed(context)) TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}"))) }) { Text("Exact alarm access") }
                 if (lessons.isEmpty()) Text(if (teacherMode) "No lessons yet." else "Assigned lessons will appear here.")
                 visible.forEach { lesson ->
                     key(lesson.cloudId) {
@@ -149,9 +145,7 @@ class SchoolLessonsActivity : ComponentActivity() {
                             Text("${SchoolSchedule.time(lesson.start)}\n${SchoolSchedule.time(lesson.end)}")
                             if (teacherMode) {
                                 val lessonId = lesson.cloudId.substringAfter('/')
-                                val students = LessonEnrollees(uid, lessonId)
-                                CourseworkComposer(uid, lessonId, students)
-                                TeacherLessonRecords(uid, lessonId)
+                                LessonEnrollees(uid, lessonId)
                                 TextButton(onClick = {
                                     editing = lesson.cloudId.substringAfter('/')
                                     name = lesson.name
@@ -173,5 +167,4 @@ class SchoolLessonsActivity : ComponentActivity() {
                 }
             }
         }
-    }
 }

@@ -7,18 +7,23 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.google.android.gms.tasks.Tasks
+import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.MetadataChanges
 import com.studybuddy.app.notifications.FirebaseConnection
 import com.studybuddy.app.notifications.userDocument
-import com.studybuddy.app.notifications.TeacherAnnouncementComposer
-import com.studybuddy.app.notifications.TeacherNotificationHistory
 import com.studybuddy.app.notifications.rememberAnnouncements
 import com.studybuddy.app.notifications.deliveryLabel
+import com.studybuddy.app.notifications.linkedCourseworkDeliveries
+import com.studybuddy.app.notifications.AnnouncementImagePicker
+import com.studybuddy.app.notifications.announcementImageSaveError
+import com.studybuddy.app.notifications.AnnouncementNotifications
+import com.studybuddy.app.notifications.PushInboxActivity
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
@@ -85,7 +90,7 @@ private fun assignLessonStudents(uid: String, lesson: com.google.firebase.firest
 @Composable
 internal fun StudentChecklist(students: List<DirectoryStudent>, selected: Set<String>, enabled: Boolean,
                               onChange: (Set<String>) -> Unit) {
-    Text("Students (${students.size})")
+    Text("Students")
     Row {
         TextButton(enabled = enabled, onClick = { onChange(students.map { it.id }.toSet()) }) { Text("Select All") }
         TextButton(enabled = enabled, onClick = { onChange(emptySet()) }) { Text("Deselect All") }
@@ -104,7 +109,7 @@ internal fun StudentChecklist(students: List<DirectoryStudent>, selected: Set<St
 }
 
 @Composable
-internal fun LessonEnrollees(uid: String, lessonId: String): List<DirectoryStudent> {
+internal fun LessonEnrollees(uid: String, lessonId: String) {
     val (roster, directoryMessage) = rememberTeacherStudents(uid)
     val lesson = remember(uid, lessonId) { userDocument(uid).collection("lessons").document(lessonId) }
     var members by remember(lesson) { mutableStateOf(emptyList<String>()) }
@@ -154,27 +159,30 @@ internal fun LessonEnrollees(uid: String, lessonId: String): List<DirectoryStude
         },
         dismissButton = { TextButton(enabled = !saving, onClick = { open = false }) { Text("Cancel") } }
     ) else error?.let { Text(it) }
-    return assigned
 }
 
 @Composable
-internal fun CourseworkComposer(uid: String, lessonId: String, students: List<DirectoryStudent>) {
+private fun CourseworkComposer(uid: String, lessonId: String, students: List<DirectoryStudent>) {
     val context = LocalContext.current
     var type by remember { mutableStateOf<String?>(null) }
     var title by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
     var due by remember { mutableLongStateOf(System.currentTimeMillis() + 86_400_000L) }
     var scheduledFor by remember { mutableStateOf<Date?>(null) }
+    var imageJpeg by remember { mutableStateOf<String?>(null) }
+    var attachmentBlocked by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(emptySet<String>()) }
     var saving by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     fun open(kind: String) {
         title = ""
         body = ""
         due = System.currentTimeMillis() + 86_400_000L
         scheduledFor = null
+        imageJpeg = null
+        attachmentBlocked = false
         selected = students.map { it.id }.toSet()
-        error = false
+        error = null
         type = kind
     }
     TextButton(onClick = { open("assignment") }) { Text("New assignment") }
@@ -188,6 +196,7 @@ internal fun CourseworkComposer(uid: String, lessonId: String, students: List<Di
             Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
                 OutlinedTextField(title, { title = it.take(120) }, label = { Text("Title") }, enabled = !saving)
                 OutlinedTextField(body, { body = it.take(2000) }, label = { Text("Description") }, enabled = !saving)
+                AnnouncementImagePicker(imageJpeg, enabled = !saving, onBlocked = { attachmentBlocked = it }) { imageJpeg = it }
                 TextButton(enabled = !saving, onClick = {
                     val date = Calendar.getInstance().apply { timeInMillis = due }
                     DatePickerDialog(context, { _, y, m, d ->
@@ -200,7 +209,6 @@ internal fun CourseworkComposer(uid: String, lessonId: String, students: List<Di
                 }) { Text(DateFormat.getDateTimeInstance().format(Date(due))) }
                 if (students.isEmpty()) Text("Assign a student to this lesson first.")
                 StudentChecklist(students, selected, !saving) { selected = it }
-                Text("${recipients.size} recipients")
                 TextButton(enabled = !saving, onClick = {
                     val date = Calendar.getInstance().apply { scheduledFor?.let { time = it } }
                     DatePickerDialog(context, { _, y, m, d ->
@@ -213,18 +221,18 @@ internal fun CourseworkComposer(uid: String, lessonId: String, students: List<Di
                 }) { Text("Schedule notification") }
                 scheduledFor?.let {
                     Text(DateFormat.getDateTimeInstance().format(it) + " (" + java.util.TimeZone.getDefault().id + ")")
-                    Text("The desktop sender needs to be online. The coursework will appear in Student Tasks when saved.")
+                    Text("The coursework appears in Tasks when saved. Its notification is sent automatically at the scheduled time.")
                     TextButton(enabled = !saving, onClick = { scheduledFor = null }) { Text("Clear schedule") }
                 }
-                if (error) Text("Couldn't save coursework. Check the enrollment and due date.")
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
         confirmButton = {
-            TextButton(enabled = !saving && title.isNotBlank() && body.isNotBlank() &&
+            TextButton(enabled = !saving && !attachmentBlocked && title.isNotBlank() && body.isNotBlank() &&
                 recipients.size in 1..200 && due > System.currentTimeMillis() &&
                 (scheduledFor?.let { it.after(Date()) && it.before(Date(due)) } ?: true), onClick = {
                 saving = true
-                error = false
+                error = null
                 val teacher = userDocument(uid)
                 val coursework = teacher.collection("coursework").document()
                 val announcement = teacher.collection("announcements").document(coursework.id)
@@ -236,11 +244,13 @@ internal fun CourseworkComposer(uid: String, lessonId: String, students: List<Di
                     ))
                     batch.set(announcement, com.studybuddy.app.notifications.announcementFields(
                         title, body, kind, recipients, "coursework", coursework.id, lessonId, Date(due),
-                        sendNow = scheduledFor == null, scheduledFor = scheduledFor,
+                        sendNow = scheduledFor == null, scheduledFor = scheduledFor, imageJpeg = imageJpeg,
                     ))
                 }.addOnCompleteListener {
                     saving = false
-                    if (it.isSuccessful) type = null else error = true
+                    if (it.isSuccessful) type = null
+                    else error = if (imageJpeg != null) announcementImageSaveError(it.exception)
+                        else "Couldn't save coursework. Check the enrollment and due date."
                 }
             }) { Text(if (saving) "Saving…" else if (scheduledFor != null) "Confirm schedule" else "Send Now") }
         },
@@ -249,117 +259,168 @@ internal fun CourseworkComposer(uid: String, lessonId: String, students: List<Di
 }
 
 @Composable
-internal fun TeacherLessonRecords(uid: String, lessonId: String) {
+internal fun TeacherCourseworkPage(uid: String) {
     val (announcements, announcementError) = rememberAnnouncements(uid, teacher = true)
-    var records by remember(uid, lessonId) { mutableStateOf(emptyList<com.google.firebase.firestore.DocumentSnapshot>()) }
-    var message by remember(uid, lessonId) { mutableStateOf<String?>("Loading coursework...") }
-    var compose by remember(lessonId) { mutableStateOf(false) }
-    var openId by remember(lessonId) { mutableStateOf<String?>(null) }
-    var title by remember(lessonId) { mutableStateOf("") }
-    var body by remember(lessonId) { mutableStateOf("") }
-    var saving by remember(lessonId) { mutableStateOf(false) }
-    var error by remember(lessonId) { mutableStateOf(false) }
-    val (roster) = rememberTeacherStudents(uid)
-    DisposableEffect(uid, lessonId) {
-        val listener = userDocument(uid).collection("coursework").whereEqualTo("lessonId", lessonId)
-            .addSnapshotListener { snapshot, failure ->
-                records = snapshot?.documents.orEmpty()
-                message = if (failure != null) "Couldn't load lesson coursework." else null
+    val (roster, directoryMessage) = rememberTeacherStudents(uid)
+    var records by remember(uid) { mutableStateOf(emptyList<DocumentSnapshot>()) }
+    var lessons by remember(uid) { mutableStateOf(emptyList<DocumentSnapshot>()) }
+    var message by remember(uid) { mutableStateOf<String?>("Loading coursework…") }
+    var lessonMessage by remember(uid) { mutableStateOf<String?>("Loading lessons…") }
+    var selectedLessonId by rememberSaveable(uid) { mutableStateOf<String?>(null) }
+    var showLessons by remember(uid) { mutableStateOf(false) }
+    var openId by remember(uid) { mutableStateOf<String?>(null) }
+    var title by remember(uid) { mutableStateOf("") }
+    var body by remember(uid) { mutableStateOf("") }
+    var saving by remember(uid) { mutableStateOf(false) }
+    var error by remember(uid) { mutableStateOf(false) }
+    DisposableEffect(uid) {
+        val teacher = userDocument(uid)
+        val lessonListener = teacher.collection("lessons").addSnapshotListener { snapshot, failure ->
+            lessons = snapshot?.documents.orEmpty().sortedBy { it.getString("name").orEmpty().lowercase() }
+            lessonMessage = if (failure != null) "Couldn't load lessons for coursework." else null
+        }
+        val listener = teacher.collection("coursework").addSnapshotListener { snapshot, failure ->
+            records = snapshot?.documents.orEmpty()
+            message = if (failure != null) "Couldn't load coursework." else null
+        }
+        onDispose {
+            listener.remove()
+            lessonListener.remove()
+        }
+    }
+    val lesson = lessons.firstOrNull { it.id == selectedLessonId } ?: lessons.firstOrNull()
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("Assignments and exams", style = MaterialTheme.typography.headlineMedium)
+        lessonMessage?.let { Text(it) }
+        if (lesson == null && lessonMessage == null) Text("Add a lesson before creating coursework.")
+        if (lesson != null) {
+            Box {
+                OutlinedButton(onClick = { showLessons = true }) {
+                    Text("For lesson: ${lesson.getString("name").orEmpty()}")
+                }
+                DropdownMenu(expanded = showLessons, onDismissRequest = { showLessons = false }) {
+                    lessons.forEach { option ->
+                        DropdownMenuItem(text = { Text(option.getString("name").orEmpty()) }, onClick = {
+                            selectedLessonId = option.id
+                            showLessons = false
+                        })
+                    }
+                }
             }
-        onDispose { listener.remove() }
-    }
-    val ids = records.map { it.id }.toSet()
-    val history = announcements.filter {
-        it.lessonId == lessonId ||
-            (it.linkKind == "lesson" && it.linkId == lessonId) ||
-            (it.linkKind == "coursework" && it.linkId in ids)
-    }
-    message?.let { Text(it) }
-    for ((kind, section) in listOf("assignment" to "Assignments", "exam" to "Exams")) {
-        Text(section, style = MaterialTheme.typography.titleMedium)
-        val items = records.filter { it.getString("type") == kind }.sortedBy { it.getDate("due") }
-        if (items.isEmpty() && message == null) Text("No ${section.lowercase()} yet.")
-        items.forEach { item ->
-            Card(onClick = {
-                title = item.getString("title").orEmpty()
-                body = item.getString("body").orEmpty()
-                error = false
-                openId = item.id
-            }, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(item.getString("title").orEmpty())
-                    item.getDate("due")?.let { Text(DateFormat.getDateTimeInstance().format(it)) }
+            directoryMessage?.let { Text(it) }
+            val members = (lesson.get("students") as? List<*>).orEmpty()
+            if (directoryMessage == null) key(lesson.id) {
+                CourseworkComposer(uid, lesson.id, roster.filter { it.id in members })
+            }
+        }
+        message?.let { Text(it) }
+        for ((kind, section) in listOf("assignment" to "Assignments", "exam" to "Exams")) {
+            Text(section, style = MaterialTheme.typography.titleMedium)
+            val items = records.filter { it.getString("type") == kind }.sortedBy { it.getDate("due") }
+            if (items.isEmpty() && message == null) Text("No ${section.lowercase()} yet.")
+            items.forEach { item ->
+                Card(onClick = {
+                    title = item.getString("title").orEmpty()
+                    body = item.getString("body").orEmpty()
+                    error = false
+                    openId = item.id
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(item.getString("title").orEmpty())
+                        lessons.firstOrNull { it.id == item.getString("lessonId") }?.getString("name")?.let { Text(it) }
+                        item.getDate("due")?.let { Text(DateFormat.getDateTimeInstance().format(it)) }
+                    }
                 }
             }
         }
-    }
-    records.firstOrNull { it.id == openId }?.let { item ->
-        AlertDialog(
-            onDismissRequest = { if (!saving) openId = null },
-            title = { Text(if (item.getString("type") == "exam") "Exam" else "Assignment") },
-            text = {
-                Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
-                    OutlinedTextField(title, { title = it.take(120) }, label = { Text("Title") }, enabled = !saving)
-                    OutlinedTextField(body, { body = it.take(2000) }, label = { Text("Description") }, enabled = !saving)
-                    item.getDate("createdAt")?.let { Text("Created " + DateFormat.getDateTimeInstance().format(it)) }
-                    item.getDate("due")?.let { Text("Due " + DateFormat.getDateTimeInstance().format(it)) }
-                    val recipients = (item.get("students") as? List<*>).orEmpty()
-                    Text("Recipients (${recipients.size})")
-                    roster.filter { it.id in recipients }.forEach { Text(it.label) }
-                    val deliveries = history.filter { it.linkKind == "coursework" && it.linkId == item.id }
-                    if (deliveries.isEmpty()) Text("No linked delivery recorded.")
-                    deliveries.forEach { delivery ->
-                        Text(delivery.deliveryLabel())
+        records.firstOrNull { it.id == openId }?.let { item ->
+            AlertDialog(
+                onDismissRequest = { if (!saving) openId = null },
+                title = { Text(if (item.getString("type") == "exam") "Exam" else "Assignment") },
+                text = {
+                    Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                        OutlinedTextField(title, { title = it.take(120) }, label = { Text("Title") }, enabled = !saving)
+                        OutlinedTextField(body, { body = it.take(2000) }, label = { Text("Description") }, enabled = !saving)
+                        item.getDate("createdAt")?.let { Text("Created " + DateFormat.getDateTimeInstance().format(it)) }
+                        item.getDate("due")?.let { Text("Due " + DateFormat.getDateTimeInstance().format(it)) }
+                        val recipients = (item.get("students") as? List<*>).orEmpty()
+                        Text("Recipients (${recipients.size})")
+                        roster.filter { it.id in recipients }.forEach { Text(it.label) }
+                        val deliveries = announcements.linkedCourseworkDeliveries(item.id)
+                        if (announcementError != null) Text(announcementError)
+                        else if (deliveries.isEmpty()) Text("No linked delivery recorded.")
+                        deliveries.forEach { delivery ->
+                            Text(delivery.deliveryLabel())
+                        }
+                        if (error) Text("Couldn't update the coursework.")
                     }
-                    if (error) Text("Couldn't update the coursework.")
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = !saving && title.isNotBlank() && body.isNotBlank(), onClick = {
-                    saving = true
-                    item.reference.update(mapOf("title" to title.trim(), "body" to body.trim())).addOnCompleteListener {
-                        saving = false
-                        error = !it.isSuccessful
-                        if (it.isSuccessful) openId = null
-                    }
-                }) { Text("Save changes") }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(enabled = !saving, onClick = { openId = null }) { Text("Close") }
-                    TextButton(enabled = !saving, onClick = {
+                },
+                confirmButton = {
+                    TextButton(enabled = !saving && title.isNotBlank() && body.isNotBlank(), onClick = {
                         saving = true
-                        item.reference.delete().addOnCompleteListener {
+                        item.reference.update(mapOf("title" to title.trim(), "body" to body.trim())).addOnCompleteListener {
                             saving = false
                             error = !it.isSuccessful
                             if (it.isSuccessful) openId = null
                         }
-                    }) { Text("Delete coursework") }
-                }
-            },
-        )
+                    }) { Text("Save changes") }
+                },
+                dismissButton = {
+                    Row {
+                        TextButton(enabled = !saving, onClick = { openId = null }) { Text("Close") }
+                        TextButton(enabled = !saving, onClick = {
+                            saving = true
+                            item.reference.delete().addOnCompleteListener {
+                                saving = false
+                                error = !it.isSuccessful
+                                if (it.isSuccessful) openId = null
+                            }
+                        }) { Text("Delete coursework") }
+                    }
+                },
+            )
+        }
     }
-    val general = history.filter { it.type == com.studybuddy.app.notifications.AnnouncementType.GENERAL }
-    TeacherNotificationHistory(uid, general, announcementError, heading = "Announcements")
-    TextButton(onClick = { compose = !compose }) { Text(if (compose) "Close composer" else "New announcement") }
-    if (compose) TeacherAnnouncementComposer(uid, lessonId) { compose = false }
-    TeacherNotificationHistory(uid, history, announcementError)
 }
 
-private data class CourseworkItem(val title: String, val body: String, val type: String, val due: Date, val lesson: String)
+internal data class CourseworkItem(
+    val link: CourseworkLink, val title: String, val body: String, val type: String, val due: Date,
+    val done: Boolean = false,
+)
+
+internal data class StudentCourseworkState(val items: List<CourseworkItem>, val loading: Boolean, val hasError: Boolean)
 
 @Composable
-internal fun StudentCoursework(uid: String) {
+internal fun rememberStudentCoursework(uid: String): StudentCourseworkState {
     val context = LocalContext.current
     val records = remember(uid) { mutableStateMapOf<String, List<CourseworkItem>>() }
     val errors = remember(uid) { mutableStateMapOf<String, Boolean>() }
+    val completed = remember(uid) { mutableStateMapOf<String, Set<String>>() }
     var loading by remember(uid) { mutableStateOf(true) }
     DisposableEffect(uid) {
         val listeners = mutableMapOf<String, com.google.firebase.firestore.ListenerRegistration>()
+        val progressListeners = mutableMapOf<String, com.google.firebase.firestore.ListenerRegistration>()
         val prefs = SchoolSchedule.prefs(context)
         fun updateLessons() {
             val lessons = SchoolSchedule.load(context).filter { it.owner == uid && it.scopeVerified && '/' in it.cloudId }
                 .map { it.cloudId }.toSet()
+            val teachers = lessons.map { it.substringBefore('/') }.toSet()
+            for (removed in progressListeners.keys.toSet() - teachers) {
+                progressListeners.remove(removed)?.remove()
+                completed.remove(removed)
+                errors.remove("progress:$removed")
+            }
+            for (teacher in teachers - progressListeners.keys) {
+                progressListeners[teacher] = courseworkProgress(uid, teacher).addSnapshotListener { snapshot, failure ->
+                    if (teacher !in progressListeners) return@addSnapshotListener
+                    errors["progress:$teacher"] = failure != null
+                    if (snapshot != null) completed[teacher] = snapshot.documents.filter { it.getBoolean("done") == true }
+                        .map { it.id }.toSet()
+                }
+            }
             for (removed in listeners.keys.toSet() - lessons) {
                 listeners.remove(removed)?.remove()
                 records.remove(removed)
@@ -372,10 +433,10 @@ internal fun StudentCoursework(uid: String) {
                         if (lesson !in listeners || result?.metadata?.isFromCache == true) return@addSnapshotListener
                         errors[lesson] = failure != null
                         records[lesson] = result?.documents?.mapNotNull { doc ->
-                            CourseworkItem(doc.getString("title") ?: return@mapNotNull null,
+                            CourseworkItem(CourseworkLink(lesson.substringBefore('/'), doc.id),
+                                doc.getString("title") ?: return@mapNotNull null,
                                 doc.getString("body").orEmpty(), doc.getString("type").orEmpty(),
-                                doc.getDate("due") ?: return@mapNotNull null,
-                                lesson)
+                                doc.getDate("due") ?: return@mapNotNull null)
                         }.orEmpty()
                     }
             }
@@ -390,28 +451,49 @@ internal fun StudentCoursework(uid: String) {
             prefs.unregisterOnSharedPreferenceChangeListener(schedule)
             listeners.values.forEach { it.remove() }
             listeners.clear()
+            progressListeners.values.forEach { it.remove() }
+            progressListeners.clear()
         }
     }
-    Text("Assignments and exams", style = MaterialTheme.typography.titleLarge)
-    val items = records.values.flatten().sortedBy { it.due }
-    when {
-        errors.values.any { it } -> Text("Couldn't load some coursework.")
-        loading -> Text("Loading coursework…")
-        items.isEmpty() -> Text("No assigned coursework yet.")
+    val items = records.values.flatten().sortedBy { it.due }.map { item ->
+        item.copy(done = completed[item.link.teacherUid]?.contains(item.link.id) == true)
     }
-    items.forEach { item ->
-        val lesson = SchoolSchedule.load(context).firstOrNull { it.owner == uid && it.cloudId == item.lesson }
+    return StudentCourseworkState(items, loading, errors.values.any { it })
+}
+
+@Composable
+internal fun StudentCoursework(uid: String, coursework: StudentCourseworkState = rememberStudentCoursework(uid)) {
+    val context = LocalContext.current
+    var saveError by remember(uid) { mutableStateOf(false) }
+    Text("Assignments and exams", style = MaterialTheme.typography.titleLarge)
+    when {
+        coursework.hasError -> Text("Couldn't load some coursework or completion records.")
+        coursework.loading -> Text("Loading coursework…")
+        coursework.items.isEmpty() -> Text("No assigned coursework yet.")
+    }
+    if (saveError) Text("Couldn't update the task.", color = MaterialTheme.colorScheme.error)
+    coursework.items.forEach { item -> key(item.link) {
         Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
             Column(Modifier.padding(14.dp)) {
                 Text(item.title, style = MaterialTheme.typography.titleMedium)
                 Text(item.body)
-                Text((if (item.type == "exam") "Exam" else "Assignment") + " · " +
-                    DateFormat.getDateTimeInstance().format(item.due))
-                if (lesson != null) TextButton(onClick = {
-                    context.startActivity(android.content.Intent(context, SchoolLessonsActivity::class.java)
-                        .putExtra("lesson_id", lesson.id))
-                }) { Text("Open lesson: ${lesson.name}") }
+                Text(if (item.type == "exam") "Exam" else "Assignment", style = MaterialTheme.typography.labelLarge)
+                Text("Due " + DateFormat.getDateTimeInstance().format(item.due))
+                Text(if (item.done) "Done" else "To do", style = MaterialTheme.typography.labelLarge)
+                Row {
+                    TextButton(onClick = { context.startActivity(PushInboxActivity.openCoursework(context, uid, item.link)) }) {
+                        Text("Open Task")
+                    }
+                    TextButton(onClick = {
+                        saveError = false
+                        val done = !item.done
+                        setCourseworkDone(uid, item.link, done).addOnCompleteListener { result ->
+                            saveError = !result.isSuccessful
+                            if (result.isSuccessful && done) AnnouncementNotifications.cancelReminder(context, uid, item.link.reminderId)
+                        }
+                    }) { Text(if (item.done) "Mark as not done" else "Mark as Done") }
+                }
             }
         }
-    }
+    } }
 }

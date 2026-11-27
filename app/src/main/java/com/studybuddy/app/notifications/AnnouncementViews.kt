@@ -8,7 +8,6 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
@@ -16,17 +15,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
 import com.google.firebase.firestore.FieldValue
 import com.studybuddy.app.school.StudentChecklist
+import com.studybuddy.app.school.courseworkLink
 import com.studybuddy.app.school.rememberTeacherStudents
 import java.text.DateFormat
 import java.time.LocalDate
@@ -37,7 +32,7 @@ import java.util.Date
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-internal fun TeacherAnnouncementComposer(uid: String, fixedLessonId: String? = null, onDraftSaved: () -> Unit) {
+internal fun TeacherAnnouncementComposer(uid: String, onDraftSaved: () -> Unit) {
     val context = LocalContext.current
     val collection = remember(uid) { userDocument(uid).collection("announcements") }
     var title by rememberSaveable { mutableStateOf("") }
@@ -45,9 +40,11 @@ internal fun TeacherAnnouncementComposer(uid: String, fixedLessonId: String? = n
     var type by rememberSaveable { mutableStateOf(AnnouncementType.GENERAL) }
     val (roster, directoryMessage) = rememberTeacherStudents(uid, enrolledOnly = true)
     var scheduledTimeMillis by rememberSaveable { mutableStateOf<Long?>(null) }
+    var imageJpeg by rememberSaveable { mutableStateOf<String?>(null) }
+    var attachmentBlocked by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable(uid) { mutableStateOf(arrayListOf<String>()) }
-    var audience by rememberSaveable(fixedLessonId) { mutableStateOf(if (fixedLessonId == null) "all" else "lesson") }
-    var selectedLink by rememberSaveable(fixedLessonId) { mutableStateOf(fixedLessonId?.let { "lesson/$it" }) }
+    var audience by rememberSaveable { mutableStateOf("all") }
+    var selectedLink by rememberSaveable { mutableStateOf<String?>(null) }
     var linkMenu by remember { mutableStateOf(false) }
     val links = remember(uid) { mutableStateMapOf<String, String>() }
     val linkMembers = remember(uid) { mutableStateMapOf<String, List<String>>() }
@@ -84,7 +81,7 @@ internal fun TeacherAnnouncementComposer(uid: String, fixedLessonId: String? = n
         link == null || (it.id in linkMembers[link].orEmpty() && it.id in linkMembers["lesson/$lessonId"].orEmpty())
     }
     val recipients = allowed.filter { audience != "selected" || it.id in selected }.map { it.id }
-    val valid = !saving && directoryMessage == null && title.isNotBlank() && body.isNotBlank() &&
+    val valid = !saving && !attachmentBlocked && directoryMessage == null && title.isNotBlank() && body.isNotBlank() &&
         recipients.size in 1..200 && (link == null || link in links) && (audience != "lesson" || lessonId != null)
 
     fun save(sendNow: Boolean, schedule: Date? = null) {
@@ -92,7 +89,7 @@ internal fun TeacherAnnouncementComposer(uid: String, fixedLessonId: String? = n
         feedback = ""
         collection.document().set(announcementFields(
             title, body, type.wireValue, recipients, link?.substringBefore('/'), link?.substringAfter('/'),
-            lessonId, dueDates[link], sendNow, schedule,
+            lessonId, dueDates[link], sendNow, schedule, imageJpeg,
         )).addOnCompleteListener { task ->
             saving = false
             if (task.isSuccessful) {
@@ -100,8 +97,10 @@ internal fun TeacherAnnouncementComposer(uid: String, fixedLessonId: String? = n
                 body = ""
                 type = AnnouncementType.GENERAL
                 scheduledTimeMillis = null
+                imageJpeg = null
                 onDraftSaved()
-            } else feedback = "Couldn't save the announcement."
+            } else feedback = if (imageJpeg != null) announcementImageSaveError(task.exception)
+                else "Couldn't save the announcement. Check your connection and student access."
         }
     }
 
@@ -111,6 +110,7 @@ internal fun TeacherAnnouncementComposer(uid: String, fixedLessonId: String? = n
             label = { Text("Title") }, singleLine = true, enabled = !saving)
         OutlinedTextField(body, { body = it.take(2000) }, Modifier.fillMaxWidth(),
             label = { Text("Description") }, minLines = 3, enabled = !saving)
+        AnnouncementImagePicker(imageJpeg, enabled = !saving, onBlocked = { attachmentBlocked = it }) { imageJpeg = it }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AnnouncementType.entries.forEach { option ->
                 FilterChip(
@@ -121,7 +121,7 @@ internal fun TeacherAnnouncementComposer(uid: String, fixedLessonId: String? = n
                 )
             }
         }
-        if (fixedLessonId == null) Box {
+        Box {
             OutlinedButton(enabled = !saving, onClick = { linkMenu = true }) {
                 Text(links[selectedLink] ?: "Link a lesson, assignment or exam")
             }
@@ -146,7 +146,6 @@ internal fun TeacherAnnouncementComposer(uid: String, fixedLessonId: String? = n
             FilterChip(audience == "selected", { audience = "selected" }, { Text("Selected Students") }, enabled = !saving)
         }
         if (audience == "selected") StudentChecklist(allowed, selected.toSet(), !saving) { selected = ArrayList(it) }
-        Text("${recipients.size} recipients")
         if (allowed.isEmpty() && directoryMessage == null) Text("No eligible students for this announcement.")
         FlowRow {
             TextButton(enabled = valid, onClick = { save(false) }) { Text("Save draft") }
@@ -178,8 +177,6 @@ internal fun TeacherNotificationHistory(uid: String, items: List<Announcement>, 
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var submitting by remember { mutableStateOf(false) }
     var sendError by remember { mutableStateOf(false) }
-    var deleteId by rememberSaveable(uid) { mutableStateOf<String?>(null) }
-    var deleteError by remember(uid) { mutableStateOf(false) }
     val (roster) = rememberTeacherStudents(uid)
     val drafts = items.filter { it.status == "draft" }
     val history = items.filter { it.status != "draft" }.sortedByDescending { it.submittedAt ?: it.createdAt }
@@ -190,35 +187,11 @@ internal fun TeacherNotificationHistory(uid: String, items: List<Announcement>, 
         drafts.forEach { item -> TeacherHistoryCard(item) { selectedId = item.id; sendError = false } }
     }
     Text(heading, style = MaterialTheme.typography.titleLarge)
-    if (deleteError) Text("Couldn't delete the announcement from your history.", color = MaterialTheme.colorScheme.error)
     if (history.isEmpty() && loadError == null) Text("No announcements have been submitted yet.")
     history.forEach { item ->
         key(item.id) {
-            val open = { selectedId = item.id; sendError = false }
-            if (item.canHideFromTeacherHistory()) {
-                DismissibleTeacherHistoryCard(item, onDelete = { deleteId = item.id }, onClick = open)
-            } else {
-                TeacherHistoryCard(item, onClick = open)
-            }
+            TeacherHistoryCard(item) { selectedId = item.id; sendError = false }
         }
-    }
-
-    items.firstOrNull { it.id == deleteId && it.canHideFromTeacherHistory() }?.let { item ->
-        AlertDialog(
-            onDismissRequest = { deleteId = null },
-            title = { Text("Delete from history?") },
-            text = { Text("Students will keep this announcement.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    deleteId = null
-                    deleteError = false
-                    userDocument(uid).collection("announcements").document(item.id)
-                        .update("hiddenFromTeacherHistory", true)
-                        .addOnFailureListener { deleteError = true }
-                }) { Text("Delete") }
-            },
-            dismissButton = { TextButton(onClick = { deleteId = null }) { Text("Cancel") } },
-        )
     }
 
     items.firstOrNull { it.id == selectedId }?.let { item ->
@@ -275,38 +248,6 @@ internal fun TeacherNotificationHistory(uid: String, items: List<Announcement>, 
 }
 
 @Composable
-private fun DismissibleTeacherHistoryCard(item: Announcement, onDelete: () -> Unit, onClick: () -> Unit) {
-    val requestDelete by rememberUpdatedState(onDelete)
-    val swipe = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
-        if (value == SwipeToDismissBoxValue.Settled) true else {
-            requestDelete()
-            false
-        }
-    })
-    SwipeToDismissBox(
-        state = swipe,
-        modifier = Modifier.clip(CardDefaults.shape).semantics {
-            customActions = listOf(CustomAccessibilityAction("Delete from history") {
-                requestDelete()
-                true
-            })
-        },
-        backgroundContent = {
-            if (swipe.dismissDirection != SwipeToDismissBoxValue.Settled) {
-                Box(
-                    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 16.dp),
-                    contentAlignment = if (swipe.dismissDirection == SwipeToDismissBoxValue.StartToEnd) {
-                        Alignment.CenterStart
-                    } else {
-                        Alignment.CenterEnd
-                    },
-                ) { Text("Delete", color = MaterialTheme.colorScheme.onErrorContainer) }
-            }
-        },
-    ) { TeacherHistoryCard(item, onClick) }
-}
-
-@Composable
 private fun TeacherHistoryCard(item: Announcement, onClick: () -> Unit) {
     Card(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -331,22 +272,39 @@ private fun Announcement.sendDateLabel(): String? = when {
     else -> null
 }
 
-internal fun Announcement.deliveryLabel(): String = when (status) {
-    "draft" -> "Draft"
-    "queued" -> "Pending · Waiting for delivery"
-    "scheduled" -> "Pending · Scheduled"
-    "rejected" -> "Failed · Check teacher access and student assignments"
+internal enum class DeliveryState(val label: String) { DRAFT("Draft"), PENDING("Pending"), SENT("Sent"), PARTIAL("Partial"), FAILED("Failed"), UNKNOWN("Status unavailable") }
+
+internal fun Announcement.deliveryState(): DeliveryState = when (status) {
+    "draft" -> DeliveryState.DRAFT
+    "queued", "scheduled" -> DeliveryState.PENDING
+    "rejected" -> DeliveryState.FAILED
     "delivered" -> when {
-        recipientCount == 0L -> "Failed · No eligible recipients"
-        pushAccepted == 0L && pushUnconfirmed > 0L -> "Partial · Inbox saved, push unconfirmed"
-        pushAccepted == 0L -> "Partial · Inbox saved, no registered devices"
-        pushUnconfirmed > 0L || (recipientsWithPush != null && recipientsWithPush < recipientCount) ||
-            (intendedRecipientCount != null && recipientCount < intendedRecipientCount) ->
-            "Partial · FCM accepted some deliveries"
-        recipientsWithPush == null && recipientCount > 1 -> "Partial · FCM coverage unavailable"
-        else -> "Sent · FCM accepted"
+        recipientCount == 0L -> DeliveryState.FAILED
+        pushAccepted == 0L || pushUnconfirmed > 0L ||
+            (recipientsWithPush != null && recipientsWithPush < recipientCount) ||
+            (intendedRecipientCount != null && recipientCount < intendedRecipientCount) ||
+            (recipientsWithPush == null && recipientCount > 1) -> DeliveryState.PARTIAL
+        else -> DeliveryState.SENT
     }
-    else -> "Status unavailable"
+    else -> DeliveryState.UNKNOWN
+}
+
+internal fun Announcement.deliveryLabel(): String {
+    val state = deliveryState()
+    val detail = when (state) {
+        DeliveryState.DRAFT, DeliveryState.UNKNOWN -> null
+        DeliveryState.PENDING -> if (status == "scheduled") "Scheduled" else "Waiting for delivery"
+        DeliveryState.SENT -> "FCM accepted"
+        DeliveryState.FAILED -> if (status == "rejected") "Check teacher access and student assignments" else "No eligible recipients"
+        DeliveryState.PARTIAL -> when {
+            pushAccepted == 0L && pushUnconfirmed > 0L -> "Inbox saved, push unconfirmed"
+            pushAccepted == 0L -> "Inbox saved, no registered devices"
+            pushUnconfirmed > 0L || (recipientsWithPush != null && recipientsWithPush < recipientCount) ||
+                (intendedRecipientCount != null && recipientCount < intendedRecipientCount) -> "FCM accepted some deliveries"
+            else -> "FCM coverage unavailable"
+        }
+    }
+    return if (detail == null) state.label else "${state.label} · $detail"
 }
 
 @Composable
@@ -372,24 +330,23 @@ internal fun StudentAnnouncements(uid: String, items: List<Announcement>, error:
     if (error != null) Text(error)
     else if (items.isEmpty()) Text("No announcements yet.")
     items.forEach { item ->
-        val open = {
-            context.startActivity(Intent(context, PushInboxActivity::class.java)
-                .putExtra("uid", uid).putExtra("announcement_id", item.id))
+        key(item.id) {
+            val open = {
+                context.startActivity(Intent(context, PushInboxActivity::class.java)
+                    .putExtra("uid", uid).putExtra("announcement_id", item.id))
+            }
+            AnnouncementCard(item, onOpen = open) {
+                TextButton(onClick = {
+                    userDocument(uid).collection("inbox").document(item.id).update("read", !item.read)
+                        .addOnCompleteListener { updateError = !it.isSuccessful }
+                }) { Text(if (item.read) "Mark unread" else "Mark read") }
+                TextButton(onClick = open) { Text("Open announcement") }
+                TextButton(onClick = { reminderId = item.id }) { Text("Remind me") }
+            }
+            Spacer(Modifier.height(8.dp))
         }
-        AnnouncementCard(item, onOpen = open) {
-            TextButton(onClick = {
-                userDocument(uid).collection("inbox").document(item.id).update("read", !item.read)
-                    .addOnCompleteListener { updateError = !it.isSuccessful }
-            }) { Text(if (item.read) "Mark unread" else "Mark read") }
-            TextButton(onClick = open) { Text("Open announcement") }
-            TextButton(onClick = { reminderId = item.id }) { Text("Schedule or edit reminder") }
-        }
-        Spacer(Modifier.height(8.dp))
     }
     AnnouncementPermissionButton()
-    if (items.isNotEmpty()) {
-        OutlinedButton(onClick = { reminderId = items.first().id }) { Text("Schedule an announcement reminder") }
-    }
     reminderId?.let { id ->
         AnnouncementReminderDialog(uid, items, id) { reminderId = null }
     }
@@ -401,9 +358,13 @@ internal fun AnnouncementPermissionButton() {
     val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     val manager = remember(context) { androidx.core.app.NotificationManagerCompat.from(context) }
     var allowed by remember(context) { mutableStateOf(manager.areNotificationsEnabled()) }
+    var channel by remember(context) { mutableStateOf(AnnouncementNotifications.teacherChannel(context)) }
     DisposableEffect(owner, manager) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) allowed = manager.areNotificationsEnabled()
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                allowed = manager.areNotificationsEnabled()
+                channel = AnnouncementNotifications.teacherChannel(context)
+            }
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
@@ -412,16 +373,36 @@ internal fun AnnouncementPermissionButton() {
         allowed = manager.areNotificationsEnabled()
     }
     if (!allowed) Text("Android notifications are off. Announcements will still appear in this inbox.")
+    else if (channel.importance < android.app.NotificationManager.IMPORTANCE_HIGH || channel.sound == null) {
+        Text("Check this notification channel’s alert and sound settings.")
+    }
     TextButton(onClick = {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
             launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+            context.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, channel.id))
         }
     }) { Text("Announcement notification settings") }
+}
+
+@Composable
+internal fun rememberActiveAnnouncementReminder(uid: String, id: String, primaryId: String): Long {
+    val context = LocalContext.current.applicationContext
+    fun read() = AnnouncementNotifications.scheduledAt(context, uid, primaryId).takeIf { it > 0 }
+        ?: AnnouncementNotifications.scheduledAt(context, uid, id)
+    var scheduledAt by remember(context, uid, id, primaryId) { mutableLongStateOf(read()) }
+    DisposableEffect(context, uid, id, primaryId) {
+        val preferences = AnnouncementNotifications.reminders(context)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> scheduledAt = read() }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        scheduledAt = read()
+        onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return scheduledAt
 }
 
 @Composable
@@ -434,12 +415,16 @@ internal fun AnnouncementReminderDialog(
     val context = LocalContext.current
     var id by rememberSaveable(initialId) { mutableStateOf(initialId) }
     var expanded by remember { mutableStateOf(false) }
+    fun reminderId(announcementId: String): String =
+        items.firstOrNull { it.id == announcementId }?.courseworkLink()?.reminderId ?: announcementId
     fun initialTime(announcementId: String): Long =
-        AnnouncementNotifications.scheduledAt(context, uid, announcementId).takeIf { it > 0 }
+        AnnouncementNotifications.scheduledAt(context, uid, reminderId(announcementId)).takeIf { it > 0 }
+            ?: AnnouncementNotifications.scheduledAt(context, uid, announcementId).takeIf { it > 0 }
             ?: (System.currentTimeMillis() + 10 * 60_000)
     var at by rememberSaveable { mutableLongStateOf(initialTime(initialId)) }
     var feedback by rememberSaveable { mutableStateOf("") }
     val item = items.firstOrNull { it.id == id }
+    val activeReminder = rememberActiveAnnouncementReminder(uid, id, reminderId(id))
     val displayTime = DateFormat.getDateTimeInstance().format(Date(at))
 
     fun schedule() {
@@ -451,7 +436,9 @@ internal fun AnnouncementReminderDialog(
             feedback = "Allow notifications to schedule a reminder."
             return
         }
-        val exact = AnnouncementNotifications.schedule(context, uid, id, at)
+        val task = item.courseworkLink()
+        val exact = if (task == null) AnnouncementNotifications.schedule(context, uid, item.id, at)
+            else AnnouncementNotifications.scheduleCourseworkReminder(context, uid, task, item.id, at)
         feedback = if (exact) "Reminder scheduled for $displayTime"
             else "Reminder scheduled. It may be delayed without exact alarm access."
     }
@@ -478,8 +465,10 @@ internal fun AnnouncementReminderDialog(
                     }
                 }
                 Text(displayTime)
-                TextButton(onClick = {
-                    AnnouncementNotifications.cancelReminder(context, uid, id)
+                if (activeReminder > 0) TextButton(onClick = {
+                    val key = reminderId(id)
+                    AnnouncementNotifications.cancelReminder(context, uid, key)
+                    if (key != id) AnnouncementNotifications.cancelReminder(context, uid, id)
                     feedback = "Reminder cancelled."
                 }) { Text("Cancel scheduled reminder") }
                 OutlinedButton(onClick = {

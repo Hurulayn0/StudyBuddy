@@ -61,7 +61,7 @@ class LiveTwoDeviceTeacherTest {
         Tasks.await(auth.signInWithEmailAndPassword(config.getString("email"), config.getString("password")),30,TimeUnit.SECONDS)
         assertEquals(uid,auth.currentUser?.uid)
         waitText("Teacher Home")
-        click("Manage lessons")
+        click("Lessons")
         waitText(config.getString("courseName"))
         click("Select Students")
         waitText(config.getString("studentEmail"))

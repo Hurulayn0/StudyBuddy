@@ -1,7 +1,9 @@
 package com.studybuddy.app.notifications
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import java.time.LocalDate
 import java.time.LocalTime
@@ -42,19 +44,23 @@ internal data class Announcement(
     val lessonId: String? = null,
     val due: Date? = null,
     val scheduledFor: Date? = null,
+    val imageJpeg: String? = null,
 )
+
+internal data class AnnouncementFeed(val items: List<Announcement>, val error: String?, val loading: Boolean)
 
 internal fun userDocument(uid: String) = FirebaseConnection.firestore().collection("users").document(uid)
 
 internal fun scheduledAnnouncementTime(day: LocalDate, time: LocalTime, zone: ZoneId): Date =
     Date.from(day.atTime(time).atZone(zone).toInstant())
 
-internal fun Announcement.canHideFromTeacherHistory(): Boolean = status == "delivered" && pushAccepted > 0
+internal fun List<Announcement>.linkedCourseworkDeliveries(courseworkId: String): List<Announcement> =
+    filter { it.linkKind == "coursework" && it.linkId == courseworkId }
 
 internal fun announcementFields(
     title: String, body: String, type: String, recipients: List<String>,
     linkKind: String?, linkId: String?, lessonId: String?, due: Date?,
-    sendNow: Boolean, scheduledFor: Date? = null,
+    sendNow: Boolean, scheduledFor: Date? = null, imageJpeg: String? = null,
 ): Map<String, Any> = buildMap {
     put("title", title.trim())
     put("body", body.trim())
@@ -68,27 +74,42 @@ internal fun announcementFields(
     linkId?.let { put("linkId", it) }
     lessonId?.let { put("lessonId", it) }
     due?.let { put("due", it) }
+    imageJpeg?.let { put("imageJpeg", it) }
 }
 
 @Composable
-internal fun rememberAnnouncements(uid: String, teacher: Boolean = false): Pair<List<Announcement>, String?> {
+internal fun rememberAnnouncements(
+    uid: String,
+    teacher: Boolean = false,
+    notifyOnNew: Boolean = false,
+): AnnouncementFeed {
+    val context = LocalContext.current.applicationContext
     var items by remember(uid, teacher) { mutableStateOf(emptyList<Announcement>()) }
     var error by remember(uid, teacher) { mutableStateOf<String?>(null) }
-    DisposableEffect(uid, teacher) {
+    var loaded by remember(uid, teacher) { mutableStateOf(false) }
+    DisposableEffect(uid, teacher, notifyOnNew, context) {
+        var previousServerIds: Set<String>? = null
         val listener = userDocument(uid).collection(if (teacher) "announcements" else "inbox")
             .orderBy(if (teacher) "createdAt" else "sentAt", Query.Direction.DESCENDING)
-            .addSnapshotListener { snapshot, failure ->
-                items = snapshot?.documents.orEmpty()
-                    .filterNot { teacher && it.getBoolean("hiddenFromTeacherHistory") == true }
-                    .mapNotNull { it.toAnnouncement() }
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, failure ->
+                if (snapshot != null) items = snapshot.documents.mapNotNull { it.toAnnouncement() }
                 error = if (failure != null) "Couldn't load announcements." else null
+                if (snapshot?.metadata?.isFromCache == false) loaded = true
+                if (notifyOnNew && !teacher && snapshot?.metadata?.isFromCache == false) {
+                    val current = items.map { it.id }.toSet()
+                    val previous = previousServerIds
+                    previousServerIds = current
+                    if (previous != null) (current - previous).forEach { id ->
+                        AnnouncementNotifications.receive(context, uid, id)
+                    }
+                }
             }
         onDispose { listener.remove() }
     }
-    return items to error
+    return AnnouncementFeed(items, error, !loaded && error == null)
 }
 
-private fun DocumentSnapshot.toAnnouncement(): Announcement? {
+internal fun DocumentSnapshot.toAnnouncement(): Announcement? {
     return Announcement(
         id = id,
         title = getString("title") ?: return null,
@@ -113,5 +134,6 @@ private fun DocumentSnapshot.toAnnouncement(): Announcement? {
         lessonId = getString("lessonId"),
         due = getDate("due"),
         scheduledFor = getDate("scheduledFor"),
+        imageJpeg = getString("imageJpeg"),
     )
 }

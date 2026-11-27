@@ -23,7 +23,7 @@ object LessonEvents {
         // Claim once before posting, so the screen and alarm cannot send duplicate achievements.
         p.edit().putBoolean("goal_reached", true).commit()
         context.getSystemService(AlarmManager::class.java).cancel(goalAlarm(context))
-        if (!DemoNotifications.enabled(context, "study_goals")) return
+        if (!StudyNotificationChannels.enabled(context, "study_goals")) return
         val open = PendingIntent.getActivity(context, 8301, Intent(context, LessonActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         context.getSystemService(NotificationManager::class.java).notify(8301,
             Notification.Builder(context, "study_goals").setSmallIcon(com.studybuddy.app.R.drawable.ic_notification_book)
@@ -93,19 +93,26 @@ object LessonEvents {
         context.getSharedPreferences("lesson_session", Context.MODE_PRIVATE).edit().clear().apply()
     }
     private fun show(context: Context, state: StopwatchState) {
-        if (DemoNotifications.enabled(context, "demo_lessons")) context.getSystemService(NotificationManager::class.java).notify(8100, notification(context, state))
+        if (StudyNotificationChannels.enabled(context, "demo_lessons")) context.getSystemService(NotificationManager::class.java).notify(8100, notification(context, state))
     }
     fun notification(context: Context, state: StopwatchState): Notification {
-        DemoNotifications.channels(context)
+        if (context.getSystemService(NotificationManager::class.java).getNotificationChannel("demo_lessons") == null) {
+            StudyNotificationChannels.channels(context)
+        }
         val open = PendingIntent.getActivity(context, 8100, Intent(context, LessonActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val elapsed = state.elapsed(SystemClock.elapsedRealtime())
+        val target = goalMillis(context)
+        val remaining = (target - elapsed).coerceAtLeast(0L)
+        val progress = ((elapsed.coerceIn(0L, target) * 1000L) / target).toInt()
         val builder = Notification.Builder(context, "demo_lessons")
             .setSmallIcon(com.studybuddy.app.R.drawable.ic_notification_book)
             .setContentTitle(if (state.phase == "running") "${prefs(context).getString("course", "Course")} · Studying" else "${prefs(context).getString("course", "Course")} · Paused")
-            .setContentText(if (state.phase == "running") "Study time" else "Study time: ${format(state.accumulated)}")
+            .setContentText("Elapsed ${format(elapsed)} · Remaining ${format(remaining)}")
+            .setProgress(1000, progress, false)
             .setContentIntent(open).setOngoing(true).setAutoCancel(false).setOnlyAlertOnce(true)
         if (state.phase == "running") builder.setWhen(System.currentTimeMillis() - state.elapsed(SystemClock.elapsedRealtime())).setUsesChronometer(true)
         else builder.setShowWhen(false)
-        val actions = listOf((if (state.phase == "running") "pause" else "resume") to (if (state.phase == "running") "Pause" else "Resume"), "finish" to "Stop")
+        val actions = listOf((if (state.phase == "running") "pause" else "resume") to (if (state.phase == "running") "Pause" else "Resume"), "finish" to "Finish")
         actions.forEach { (action, label) ->
             val intent = PendingIntent.getForegroundService(context, 8200, Intent(context, StudySessionService::class.java).setAction(action), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             builder.addAction(Notification.Action.Builder(null, label, intent).build())

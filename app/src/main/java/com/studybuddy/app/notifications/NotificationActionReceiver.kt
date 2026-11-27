@@ -33,7 +33,9 @@ object TaskNotifications {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Assignment reminders", NotificationManager.IMPORTANCE_HIGH))
         if (!manager.areNotificationsEnabled() || (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) || manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return false
-        val open = PendingIntent.getActivity(context, task.id, Intent(context, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(context, task.id,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra("personal_task_id", task.id), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val text = message ?: "${task.name} · ${task.course}"
         val builder = Notification.Builder(context, CHANNEL).setSmallIcon(com.studybuddy.app.R.drawable.ic_notification_book)
             .setContentTitle("StudyBuddy · Assignment reminder").setContentText(text)

@@ -2,14 +2,10 @@ package com.studybuddy.app
 
 import android.app.AlarmManager
 import android.app.NotificationManager
-import android.app.RemoteInput
 import android.content.Intent
 import android.os.Build
-import android.os.Bundle
 import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
-import com.studybuddy.app.notifications.NotificationActionReceiver
-import com.studybuddy.app.notifications.PresentationDemo
 import com.studybuddy.app.notifications.TaskNotifications
 import org.junit.Assert.*
 import org.junit.Test
@@ -90,24 +86,5 @@ class ReminderLifecycleTest {
             TaskNotifications.cancel(context, second.id)
             TaskStore.save(context, original)
         }
-    }
-
-    @Test fun directReplyProcessesTheSubmittedText() {
-        allowNotifications()
-        try {
-            assertEquals("Direct reply demo posted.", PresentationDemo.show(context, "Direct reply"))
-            waitFor("Direct Reply notification was not posted") {
-                manager.activeNotifications.any { it.id == PresentationDemo.ID && it.notification.actions?.isNotEmpty() == true }
-            }
-            val notification = manager.activeNotifications.single { it.id == PresentationDemo.ID }.notification
-            val action = notification.actions.single()
-            val reply = Intent()
-            RemoteInput.addResultsToIntent(action.remoteInputs, reply, Bundle().apply { putCharSequence("note", "Verified study note") })
-            action.actionIntent.send(context, 0, reply)
-            waitFor("Direct Reply result not received") {
-                manager.activeNotifications.any { it.id == PresentationDemo.ID &&
-                    it.notification.extras.getCharSequence("android.text")?.toString() == "Verified study note" }
-            }
-        } finally { manager.cancel(PresentationDemo.ID) }
     }
 }

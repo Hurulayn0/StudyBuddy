@@ -1,0 +1,14 @@
+name = "studybuddy-notifications"
+main = "src/index.mjs"
+compatibility_date = "2026-11-27"
+workers_dev = false
+preview_urls = false
+
+[observability]
+enabled = true
+
+[vars]
+FIREBASE_PROJECT_ID = "studybuddy-78253"
+
+[triggers]
+crons = ["* * * * *", "*/30 * * * *"]

@@ -10,7 +10,7 @@ Araştırma tablomuzda kullanılabilecek ve mevcut kapsamda uygun olmayan özell
 
 ## Canlı gösterim — ana akış
 
-1. Notifications → Kronometreyi aç. Bir ders seç; istersen Ders ekle ile yeni ad gir. 1 dakika hedef belirle.
+1. Öğrenci **Home → Study timer** üzerinden kronometreyi aç. Bir ders seç ve 1 dakikalık hedef belirle.
 2. Başlat. Paneli aç; ders adı ve ilerleyen sayacı göster. Bu, başlangıç olayının bildirim karşılığıdır.
 3. Ana ekrana dön; panelde bildirim kaldığını göster. Üst balonun kaybolması, panel bildiriminin kaldırıldığı anlamına gelmez.
 4. Bildirimden Duraklat. 5 saniye bekle; sayaç ilerlememeli.
@@ -20,7 +20,7 @@ Araştırma tablomuzda kullanılabilecek ve mevcut kapsamda uygun olmayan özell
 ## İsteğe bağlı kısa ek gösterimler
 
 - Hedef: ayrı oturumda 1 dakika çalış; hedef bildirimi bir kez gelsin. Başarı bildirimi sonrası sayaç çalışmayı sürdürür.
-- Ödev: tamamlanmamış ödev seç → Bildirim gönder → Tamamlandı. Ödevler listesinde yalnız o ödev işaretlenmeli.
+- Öğretmen **Lessons → New assignment** üzerinden bir ödev gönderir. Öğrenci Android bildiriminden **Mark as Done** seçer ve Tasks ekranında ilgili kaydın durumunu kontrol eder.
 - Ertele: farklı bekleyen ödev bildirimi → 10 dk ertele. En erken 10 dk sonra; güç yönetimi geciktirebilir.
 - Daily Reminder: açık olduğunu ve seçilen günlük saati göster. Test için cihaz saatinden birkaç dakika sonrası seçilebilir; sunumdan sonra tercih edilen saate döndür.
 

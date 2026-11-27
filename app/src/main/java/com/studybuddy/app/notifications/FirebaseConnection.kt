@@ -21,8 +21,8 @@ object FirebaseConnection {
                             .setProjectId("demo-studybuddy")
                             .setApplicationId("1:123456789:android:1234567890abcdef")
                             .setApiKey("demo-studybuddy").build(), "studybuddy-emulator")
-                    FirebaseAuth.getInstance(app).useEmulator("10.0.2.2", 9099)
-                    FirebaseFirestore.getInstance(app).useEmulator("10.0.2.2", 8080)
+                    FirebaseAuth.getInstance(app).useEmulator("10.0.2.2", BuildConfig.FIREBASE_AUTH_EMULATOR_PORT)
+                    FirebaseFirestore.getInstance(app).useEmulator("10.0.2.2", BuildConfig.FIRESTORE_EMULATOR_PORT)
                     configured = true
                 }
                 return@runCatching true

@@ -38,7 +38,7 @@ object DailyReminder {
         } catch (_: SecurityException) { manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, pending(context)) }
     }
     fun show(context: Context) {
-        if (!DemoNotifications.enabled(context, "daily_reminder")) return
+        if (!StudyNotificationChannels.enabled(context, "daily_reminder")) return
         val open = PendingIntent.getActivity(context, 9002, Intent(context, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         context.getSystemService(NotificationManager::class.java).notify(9002, Notification.Builder(context, "daily_reminder")
             .setSmallIcon(com.studybuddy.app.R.drawable.ic_notification_book).setContentTitle("Daily Reminder")
@@ -64,7 +64,7 @@ fun DailyReminderCard() {
     var minute by remember { mutableIntStateOf(p.getInt("minute", 0)) }
     var message by remember { mutableStateOf("") }
     fun enable() {
-        if (!DemoNotifications.enabled(context, "daily_reminder")) { message = "Daily reminders are off. Allow notifications in Settings."; return }
+        if (!StudyNotificationChannels.enabled(context, "daily_reminder")) { message = "Daily reminders are off. Allow notifications in Settings."; return }
         p.edit().putBoolean("enabled", true).commit(); enabled = true
         DailyReminder.schedule(context); message = "You'll get a reminder every day at the selected time."
     }

@@ -1,5 +1,7 @@
 package com.studybuddy.app.notifications
 
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -14,6 +16,8 @@ import androidx.compose.ui.unit.dp
 import com.google.firebase.auth.FirebaseAuth
 import com.studybuddy.app.AccountRole
 import com.studybuddy.app.rememberAccountSession
+import com.studybuddy.app.school.CourseworkLink
+import com.studybuddy.app.school.courseworkLink
 import com.studybuddy.app.ui.theme.StudyBuddyTheme
 
 class PushInboxActivity : ComponentActivity() {
@@ -21,6 +25,9 @@ class PushInboxActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val uid = intent.getStringExtra("uid")
         val id = intent.getStringExtra("announcement_id")
+        val directTask = intent.getStringExtra("coursework_teacher")?.let { teacher ->
+            intent.getStringExtra("coursework_id")?.let { CourseworkLink(teacher, it).takeIf { link -> link.valid } }
+        }
         setContent {
             StudyBuddyTheme {
                 val auth = remember { if (FirebaseConnection.initialize(this)) FirebaseConnection.auth() else null }
@@ -31,15 +38,27 @@ class PushInboxActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         TextButton(onClick = { finish() }) { Text("‹ Back") }
                         if (uid != null && session.user?.uid == uid && session.role == AccountRole.STUDENT) {
+                            if (directTask != null) {
+                                LinkedRecord(directTask.teacherUid, "coursework", directTask.id)
+                                return@Column
+                            }
                             val (items, error) = rememberAnnouncements(uid)
                             val selected = items.firstOrNull { it.id == id }
                             var reminder by rememberSaveable { mutableStateOf(false) }
                             if (selected != null) {
                                 LinkedRecord(selected)
+                                val reminderId = selected.courseworkLink()?.reminderId ?: selected.id
+                                val activeReminder = rememberActiveAnnouncementReminder(uid, selected.id, reminderId)
                                 AnnouncementCard(selected) {
-                                    TextButton(onClick = { reminder = true }) { Text("Schedule reminder") }
+                                    selected.imageJpeg?.let { AnnouncementImage(it) }
+                                    if (selected.teacherUid != null) AnnouncementReplyButton(uid, selected)
+                                    TextButton(onClick = { reminder = true }) {
+                                        Text(if (activeReminder > 0) "Edit reminder" else "Remind me")
+                                    }
                                 }
-                                if (reminder) AnnouncementReminderDialog(uid, items, selected.id) { reminder = false }
+                                if (reminder) {
+                                    AnnouncementReminderDialog(uid, items, selected.id) { reminder = false }
+                                }
                             } else Text(error ?: "This announcement is loading or no longer available.")
                         } else {
                             Text(if (session.user?.uid == uid && session.role == null && session.message.isNotEmpty())
@@ -50,14 +69,22 @@ class PushInboxActivity : ComponentActivity() {
             }
         }
     }
+
+    internal companion object {
+        fun openCoursework(context: Context, uid: String, link: CourseworkLink) = Intent(context, PushInboxActivity::class.java)
+            .putExtra("uid", uid).putExtra("coursework_teacher", link.teacherUid).putExtra("coursework_id", link.id)
+    }
 }
 
 @Composable
 internal fun LinkedRecord(announcement: Announcement) {
-    if (announcement.linkKind == null && announcement.linkId == null) return
-    val teacher = announcement.teacherUid.orEmpty()
-    val id = announcement.linkId.orEmpty()
-    val collection = when (announcement.linkKind) {
+    LinkedRecord(announcement.teacherUid.orEmpty(), announcement.linkKind, announcement.linkId.orEmpty())
+}
+
+@Composable
+private fun LinkedRecord(teacher: String, kind: String?, id: String) {
+    if (kind == null && id.isEmpty()) return
+    val collection = when (kind) {
         "lesson" -> "lessons"
         "coursework" -> "coursework"
         else -> null

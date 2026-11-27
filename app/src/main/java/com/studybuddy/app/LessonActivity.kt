@@ -69,7 +69,7 @@ class LessonActivity : ComponentActivity() {
                 if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                     pending = value; launcher.launch(Manifest.permission.POST_NOTIFICATIONS); return
                 }
-                notice = if (DemoNotifications.enabled(context, "demo_lessons")) "" else "Notifications are off. You can use the timer here."
+                notice = if (StudyNotificationChannels.enabled(context, "demo_lessons")) "" else "Notifications are off. You can use the timer here."
             }
             if (value == "start") prefs.edit().putString("course", course).putInt("goal_minutes", goalMinutes.toIntOrNull()?.coerceIn(1, 240) ?: 25).commit()
             LessonEvents.act(context, value)

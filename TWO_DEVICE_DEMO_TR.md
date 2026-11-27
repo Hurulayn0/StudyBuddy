@@ -2,7 +2,7 @@
 
 Bu bilgisayarda iki ayrı Android 14 deneme cihazı oluşturuldu: StudyBuddyTeacherDemo (emulator-5556) ve StudyBuddyStudentDemo (emulator-5558). Önceki Pixel_3 / Pixel_5 cihazlarının hesapları ve verileri korunur.
 
-Start-TwoEmulators.cmd dosyasına çift tıkla. Yerelde derlenmiş son APK iki cihaza kurulur. Solda StudyBuddy-Teacher, sağda StudyBuddy-Student açılır. Kendi öğretmen ve öğrenci hesaplarınla giriş yap. Bildirim göndermek için Start-FreeSender.cmd penceresi de açık olmalı.
+Test aşamasında `Start-TwoEmulators.cmd` dosyasını aç. Yerelde derlenmiş son APK iki cihaza kurulur. Solda StudyBuddy-Teacher, sağda StudyBuddy-Student açılır. İzole öğretmen ve öğrenci hesaplarıyla giriş yap. Normal teslimatı Cloudflare Worker yürütür. [Cloudflare kurulum rehberi](cloudflare-worker/README_TR.md)
 
 ## Saat
 

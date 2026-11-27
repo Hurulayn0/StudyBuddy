@@ -3,8 +3,8 @@ package com.studybuddy.app
 import com.studybuddy.app.notifications.Announcement
 import com.studybuddy.app.notifications.AnnouncementType
 import com.studybuddy.app.notifications.announcementFields
-import com.studybuddy.app.notifications.canHideFromTeacherHistory
 import com.studybuddy.app.notifications.deliveryLabel
+import com.studybuddy.app.notifications.linkedCourseworkDeliveries
 import com.studybuddy.app.notifications.scheduledAnnouncementTime
 import java.time.Instant
 import java.time.LocalDate
@@ -12,7 +12,6 @@ import java.time.LocalTime
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AnnouncementDeliveryTest {
@@ -59,12 +58,18 @@ class AnnouncementDeliveryTest {
         assertFalse(fields.containsKey("sentAt"))
     }
 
-    @Test fun onlyDeliveryWithAnAcceptedPushCanBeHidden() {
-        assertTrue(delivery.canHideFromTeacherHistory())
-        assertTrue(delivery.copy(pushAccepted = 1, recipientsWithPush = 1).canHideFromTeacherHistory())
-        assertFalse(delivery.copy(pushAccepted = 0).canHideFromTeacherHistory())
-        listOf("queued", "scheduled", "draft", "rejected").forEach { status ->
-            assertFalse(delivery.copy(status = status).canHideFromTeacherHistory())
-        }
+    @Test fun courseworkSummaryIncludesOnlyItsLinkedDeliveries() {
+        val assignment = delivery.copy(
+            id = "assignment-notice", type = AnnouncementType.ASSIGNMENT,
+            linkKind = "coursework", linkId = "assignment",
+        )
+        val exam = assignment.copy(id = "exam-notice", type = AnnouncementType.EXAM, linkId = "exam")
+        val lesson = delivery.copy(id = "lesson-notice", linkKind = "lesson", linkId = "assignment")
+        val records = listOf(assignment, exam, lesson)
+
+        assertEquals(listOf(assignment), records.linkedCourseworkDeliveries("assignment"))
+        assertEquals(listOf(exam), records.linkedCourseworkDeliveries("exam"))
+        assertEquals("Sent · FCM accepted", records.linkedCourseworkDeliveries("exam").single().deliveryLabel())
     }
+
 }

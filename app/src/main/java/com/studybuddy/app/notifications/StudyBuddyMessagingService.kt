@@ -13,10 +13,13 @@ class StudyBuddyMessagingService : FirebaseMessagingService() {
         if (com.studybuddy.app.BuildConfig.DEBUG) {
             android.util.Log.i("StudyBuddyFCM", "received messageId=${message.messageId}")
         }
-        val data = message.data
-        if (data["type"] != "teacher_announcement") return
-        val uid = data["recipientUid"] ?: return
-        val id = data["announcementId"] ?: return
-        AnnouncementNotifications.receive(this, uid, id)
+        receiveTeacherAnnouncement(this, message.data)
     }
+}
+
+internal fun receiveTeacherAnnouncement(context: android.content.Context, data: Map<String, String>) {
+    if (data["type"] != "teacher_announcement") return
+    val uid = data["recipientUid"] ?: return
+    val id = data["announcementId"] ?: return
+    AnnouncementNotifications.receive(context, uid, id)
 }

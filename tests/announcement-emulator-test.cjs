@@ -1,6 +1,9 @@
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
 const Module = require("node:module");
+const project = "demo-studybuddy";
+assert.match(process.env.FIRESTORE_EMULATOR_HOST ?? "", /^127\.0\.0\.1:[0-9]+$/);
+process.env.GCLOUD_PROJECT = project;
 const rootRequire = Module.createRequire(require("node:path").resolve("functions/package.json"));
 const { getFirestore, FieldValue } = rootRequire("firebase-admin/firestore");
 const messagingPath = rootRequire.resolve("firebase-admin/messaging");
@@ -12,7 +15,6 @@ require.cache[messagingPath].exports = { getMessaging: () => ({ send: async (mes
 } }) };
 const { deliverAnnouncement } = require("../functions");
 const db = getFirestore();
-const project = "demo-studybuddy";
 const base = `http://${process.env.FIRESTORE_EMULATOR_HOST}/v1/projects/${project}/databases/(default)/documents`;
 const enc = (object) => Buffer.from(JSON.stringify(object)).toString("base64url");
 function token(uid) {
@@ -37,11 +39,14 @@ async function commit(uid, writes, status) {
 }
 const doc = (path) => `projects/${project}/databases/(default)/documents/${path}`;
 const str = (stringValue) => ({ stringValue });
+const bool = (booleanValue) => ({ booleanValue });
 const strings = (...values) => ({ arrayValue: { values: values.map(str) } });
 const serverTime = (fieldPath) => ({ fieldPath, setToServerValue: "REQUEST_TIME" });
+const fieldUpdate = (path, fields) => ({
+  update: { name: doc(path), fields }, updateMask: { fieldPaths: Object.keys(fields) },
+});
 
 async function main() {
-  assert.ok(process.env.FIRESTORE_EMULATOR_HOST);
   const teacher = db.doc("users/teacher");
   const student = db.doc("users/student");
   const outsider = db.doc("users/outsider");
@@ -180,7 +185,13 @@ async function main() {
   await commit("teacher", [{
     ...draft, update: { ...draft.update, fields: { ...draft.update.fields, type: str("invalid") } },
   }], 403);
-  await commit("teacher", [draft], 200);
+  const attachImage = imageJpeg => ({ ...draft, update: { ...draft.update, fields: {
+    ...draft.update.fields, imageJpeg: str(imageJpeg),
+  } } });
+  const imageValueAtLimit = "/9j/" + "A".repeat(49148);
+  await commit("teacher", [attachImage(imageValueAtLimit + "AAAA")], 403);
+  await commit("teacher", [attachImage("aGVsbG8=")], 403);
+  await commit("teacher", [attachImage(imageValueAtLimit)], 200);
   assert.equal((await request("otherTeacher", "/" + path)).status, 403);
   assert.equal((await request("otherTeacher", "/users/teacher/announcements")).status, 403);
   const before = await db.doc(path).get();
@@ -204,6 +215,9 @@ async function main() {
   await commit("outsider", [markRead], 403);
   await commit("student", [markRead], 200);
   assert.equal((await db.doc("users/student" + inbox).get()).get("read"), true);
+  await commit("student", [fieldUpdate("users/student" + inbox, { read: bool(false) })], 200);
+  assert.equal((await db.doc("users/student" + inbox).get()).get("read"), false);
+  await commit("student", [markRead], 200);
   await commit("student", [{
     update: { name: doc("users/student" + inbox), fields: { title: str("Changed") } },
     updateMask: { fieldPaths: ["title"] },
@@ -218,6 +232,80 @@ async function main() {
   assert.equal((await db.doc("users/student" + inbox).get()).get("type"), "exam");
   assert.equal(sent.length, 1);
   assert.deepEqual(sent[0].data, { type: "teacher_announcement", recipientUid: "student", announcementId: "teacher_" + announcementId });
+  assert.equal((await db.doc("users/student" + inbox).get()).get("imageJpeg"), imageValueAtLimit);
+  console.log("PASS: Image field size enforced, Firestore inbox copied, FCM remains data-only");
+
+  const studentInboxPath = "users/student" + inbox;
+  const otherInbox = db.doc("users/outsider" + inbox);
+  await otherInbox.set({ title: "Unrelated student copy", teacherUid: "teacher" });
+  const hideInbox = fieldUpdate(studentInboxPath, { hiddenFromStudentInbox: bool(true) });
+  await commit("outsider", [hideInbox], 403);
+  await commit("teacher", [hideInbox], 403);
+  await commit("student", [fieldUpdate(otherInbox.path, hideInbox.update.fields)], 403);
+  await commit("student", [fieldUpdate(studentInboxPath, { hiddenFromStudentInbox: bool(true), read: bool(false) })], 403);
+  await commit("student", [hideInbox], 403);
+  await commit("student", [{ delete: doc(studentInboxPath) }], 403);
+  const hideHistory = fieldUpdate(path, { hiddenFromTeacherHistory: bool(true) });
+  await commit("student", [hideHistory], 403);
+  await commit("otherTeacher", [hideHistory], 403);
+  for (const status of ["queued", "scheduled"]) {
+    const pending = db.doc(path + status);
+    await pending.set({ status, pushAccepted: 1 });
+    await commit("teacher", [fieldUpdate(pending.path, hideHistory.update.fields)], 403);
+    await pending.delete();
+  }
+  await commit("teacher", [hideHistory], 403);
+  await commit("teacher", [{ delete: doc(path) }], 403);
+  const audit = await db.doc(path).collection("pushAttempts").get();
+  assert.equal(audit.size, 1);
+  for (const uid of ["teacher", "student", "otherTeacher"]) {
+    await commit(uid, [{ delete: doc(audit.docs[0].ref.path) }], 403);
+  }
+  await deliverAnnouncement.run(event);
+  assert.equal(sent.length, 1);
+  assert.equal((await db.doc(path).get()).get("hiddenFromTeacherHistory"), undefined);
+  assert.equal((await db.doc(studentInboxPath).get()).get("hiddenFromStudentInbox"), undefined);
+  assert.equal((await db.doc(studentInboxPath).get()).get("read"), true);
+  assert.equal((await otherInbox.get()).get("hiddenFromStudentInbox"), undefined);
+  assert.equal((await audit.docs[0].ref.get()).get("status"), "accepted");
+  console.log("PASS: Former hide writes denied; original, inbox, queue and delivery audit records preserved without resend");
+
+  const requestId = "83a06140-9e85-40a1-a663-6f9b598dc99c";
+  const replyId = `student~${announcementId}~${requestId}`;
+  const replyPath = `users/teacher/announcementReplies/${replyId}`;
+  const reply = {
+    update: { name: doc(replyPath), fields: {
+      studentUid: str("student"), announcementId: str(announcementId), requestId: str(requestId), body: str("Received"),
+    } },
+    updateTransforms: [serverTime("createdAt")],
+  };
+  assert.equal((await request("student", "/" + replyPath)).status, 404);
+  await commit("outsider", [reply], 403);
+  await commit("teacher", [reply], 403);
+  await commit("student", [{ ...reply, update: { ...reply.update, name: doc(`users/otherTeacher/announcementReplies/${replyId}`) } }], 403);
+  await commit("student", [reply], 200);
+  await commit("student", [reply], 403);
+  await commit("student", [{ delete: doc(replyPath) }], 403);
+  assert.equal((await request("teacher", "/" + replyPath)).body.fields.body.stringValue, "Received");
+  assert.equal((await request("otherTeacher", "/" + replyPath)).status, 403);
+  assert.equal((await request("outsider", "/" + replyPath)).status, 403);
+  console.log("PASS: Reply identity, inbox association, teacher-only recipient, and immutable request deduplication");
+
+  for (const id of ["assignment", "exam"]) {
+    const progressPath = `users/student/courseworkProgress/teacher/items/${id}`;
+    const progress = {
+      update: { name: doc(progressPath), fields: { done: bool(true) } },
+      updateTransforms: [serverTime("updatedAt")],
+    };
+    await commit("outsider", [progress], 403);
+    await commit("teacher", [progress], 403);
+    await commit("student", [progress], 200);
+    assert.equal((await request("student", "/" + progressPath)).body.fields.done.booleanValue, true);
+    assert.equal((await request("outsider", "/" + progressPath)).status, 403);
+    assert.equal((await db.doc(`users/teacher/coursework/${id}`).get()).get("done"), undefined);
+  }
+  console.log("PASS: Assignment and exam completion stored separately for the authorized student");
+  await otherInbox.delete();
   await commit("student", [{ delete: doc("users/student/devices/device") }], 200);
   assert.equal((await db.doc("users/student/devices/device").get()).exists, false);
 

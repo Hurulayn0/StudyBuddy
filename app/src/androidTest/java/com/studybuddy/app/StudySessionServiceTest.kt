@@ -34,11 +34,20 @@ class StudySessionServiceTest {
             ActivityScenario.launch(LessonActivity::class.java).use { activity ->
                 activity.onActivity { StudySessionService.request(it, "start") }
                 awaitState("running")
+                val initial = manager.activeNotifications.single { it.id == 8100 }.notification
+                assertEquals(1000, initial.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
+                assertFalse(initial.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
                 activity.moveToState(Lifecycle.State.CREATED)
-                SystemClock.sleep(1500)
-                assertTrue(LessonEvents.state(context).elapsed(SystemClock.elapsedRealtime()) >= 1000)
+                val progressDeadline = SystemClock.elapsedRealtime() + 6000
+                while (manager.activeNotifications.single { it.id == 8100 }.notification.extras
+                        .getInt(Notification.EXTRA_PROGRESS) <= initial.extras.getInt(Notification.EXTRA_PROGRESS) &&
+                    SystemClock.elapsedRealtime() < progressDeadline) SystemClock.sleep(150)
                 activity.moveToState(Lifecycle.State.RESUMED)
                 val notification = manager.activeNotifications.single { it.id == 8100 }.notification
+                assertTrue(LessonEvents.state(context).elapsed(SystemClock.elapsedRealtime()) >= 1000)
+                assertTrue(notification.extras.getInt(Notification.EXTRA_PROGRESS) > initial.extras.getInt(Notification.EXTRA_PROGRESS))
+                val progressText = notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+                assertTrue(progressText.contains("Elapsed") && progressText.contains("Remaining"))
                 assertTrue(notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
                 notification.actions.single { it.title.toString() == "Pause" }.actionIntent.send()
                 awaitState("paused")
@@ -49,7 +58,7 @@ class StudySessionServiceTest {
                     .single { it.title.toString() == "Resume" }.actionIntent.send()
                 awaitState("running")
                 manager.activeNotifications.single { it.id == 8100 }.notification.actions
-                    .single { it.title.toString() == "Stop" }.actionIntent.send()
+                    .single { it.title.toString() == "Finish" }.actionIntent.send()
                 awaitState("finished", false)
                 assertFalse(prefs.contains("service_error"))
             }

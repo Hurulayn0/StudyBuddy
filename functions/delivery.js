@@ -85,6 +85,7 @@ async function deliverAnnouncement(event) {
         }
         if (!allowed) return { received: Number(existing.exists), send: false };
         if (!existing.exists) {
+          const imageJpeg = after.get("imageJpeg");
           tx.create(inbox, {
             title: after.get("title"),
             body: after.get("body"),
@@ -92,6 +93,7 @@ async function deliverAnnouncement(event) {
             sentAt: after.get("sentAt"),
             teacherUid,
             ...(linkKind ? { linkKind, linkId } : {}),
+            ...(typeof imageJpeg === "string" && imageJpeg.length > 0 && imageJpeg.length <= 49152 ? { imageJpeg } : {}),
           });
         }
         return { received: 1, send: true };

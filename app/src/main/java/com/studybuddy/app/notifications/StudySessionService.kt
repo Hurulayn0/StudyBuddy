@@ -14,8 +14,13 @@ class StudySessionService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val monitor = object : Runnable {
         override fun run() {
-            if (LessonEvents.state(this@StudySessionService).phase == "running") {
+            val current = LessonEvents.state(this@StudySessionService)
+            if (current.phase == "running") {
                 LessonEvents.checkGoal(this@StudySessionService)
+                runCatching {
+                    getSystemService(android.app.NotificationManager::class.java)
+                        .notify(8100, LessonEvents.notification(this@StudySessionService, current))
+                }
                 handler.postDelayed(this, 1000)
             }
         }

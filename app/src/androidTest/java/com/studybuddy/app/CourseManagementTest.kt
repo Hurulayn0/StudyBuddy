@@ -25,8 +25,10 @@ class CourseManagementTest {
         compose.waitUntil(20_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     }
     private fun click(text: String) {
-        compose.waitUntil(20_000) { compose.onAllNodes(hasText(text) and isEnabled()).fetchSemanticsNodes().size == 1 }
-        val node = compose.onNode(hasText(text) and isEnabled())
+        val action = hasText(text) and isEnabled() and hasClickAction()
+        val matcher = if (text == "Select Students") action and hasAnyAncestor(hasTestTag("lesson-device_teacher/device_course")) else action
+        compose.waitUntil(20_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().size == 1 }
+        val node = compose.onNode(matcher)
         if (!node.isDisplayed()) node.performScrollTo()
         node.performClick()
     }
@@ -44,7 +46,7 @@ class CourseManagementTest {
             context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
         Tasks.await(FirebaseConnection.auth().signInWithEmailAndPassword("teacher-device@example.test", "DeviceTest123!"), 15, TimeUnit.SECONDS)
         waitText("Teacher Home")
-        click("Manage lessons")
+        click("Lessons")
         waitText("Local student")
         click("Select Students")
         click("Deselect All")

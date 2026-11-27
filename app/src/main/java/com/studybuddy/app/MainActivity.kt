@@ -20,6 +20,7 @@ import java.util.Locale
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -27,6 +28,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -48,12 +50,23 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import com.google.firebase.auth.FirebaseAuth
 import com.studybuddy.app.notifications.Announcement
+import com.studybuddy.app.notifications.AnnouncementFeed
 import com.studybuddy.app.notifications.DeviceRegistration
 import com.studybuddy.app.notifications.FirebaseConnection
 import com.studybuddy.app.notifications.StudentAnnouncements
 import com.studybuddy.app.notifications.TeacherAnnouncementComposer
+import com.studybuddy.app.notifications.TeacherAnnouncementPermission
 import com.studybuddy.app.notifications.TeacherNotificationHistory
+import com.studybuddy.app.notifications.TeacherAnnouncementReplies
+import com.studybuddy.app.notifications.DailyReminderCard
+import com.studybuddy.app.notifications.deliveryLabel
+import com.studybuddy.app.notifications.deliveryState
 import com.studybuddy.app.notifications.rememberAnnouncements
+import com.studybuddy.app.school.SchoolLessonsPage
+import com.studybuddy.app.school.TeacherCourseworkPage
+import com.studybuddy.app.school.StudentCoursework
+import com.studybuddy.app.school.StudentCourseworkState
+import com.studybuddy.app.school.rememberStudentCoursework
 import androidx.compose.runtime.LaunchedEffect
 import com.studybuddy.app.ui.theme.StudyBuddyTheme
 
@@ -64,18 +77,27 @@ private val Pink = Color(0xFFFFDCEB)
 private val Paper = Color(0xFFFFFBFF)
 private val Soft = Color(0xFFF6F0FF)
 
-private data class Notice(val title: String, val message: String, val kind: String)
-
 class MainActivity : ComponentActivity() {
+    private var requestedTask by mutableStateOf<Int?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedTask = intent.getIntExtra("personal_task_id", -1).takeIf { it >= 0 }
+        intent.removeExtra("personal_task_id")
         com.studybuddy.app.school.SchoolSchedule.reconcile(this)
-        setContent { StudyBuddyTheme { StudyBuddyApp() } }
+        setContent { StudyBuddyTheme { StudyBuddyApp(requestedTask, onOpenTask = { requestedTask = null }) } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        requestedTask = intent.getIntExtra("personal_task_id", -1).takeIf { it >= 0 }
+        intent.removeExtra("personal_task_id")
+        setIntent(intent)
     }
 }
 
 @Composable
-private fun StudyBuddyApp() {
+private fun StudyBuddyApp(requestedTask: Int?, onOpenTask: () -> Unit) {
     val context = LocalContext.current
     val auth = remember(context) {
         if (FirebaseConnection.initialize(context)) FirebaseConnection.auth() else null
@@ -110,7 +132,8 @@ private fun StudyBuddyApp() {
             AdminPage(uid, onSignOut = ::signOut)
         }
         else -> key(uid) {
-            StudentApp(uid, session.user?.email.orEmpty().substringBefore('@'), onSignOut = ::signOut)
+            TeacherAnnouncementPermission()
+            StudentApp(uid, session.user?.email.orEmpty().substringBefore('@'), requestedTask, onOpenTask, onSignOut = ::signOut)
         }
     }
 
@@ -123,8 +146,16 @@ private fun StudyBuddyApp() {
 }
 
 @Composable
-private fun StudentApp(uid: String, studentName: String, onSignOut: () -> Unit) {
+private fun StudentApp(uid: String, studentName: String, requestedTask: Int?, onOpenTask: () -> Unit, onSignOut: () -> Unit) {
     var screen by rememberSaveable { mutableStateOf("Home") }
+    var focusedTask by rememberSaveable { mutableStateOf<Int?>(null) }
+    LaunchedEffect(requestedTask) {
+        if (requestedTask != null) {
+            focusedTask = requestedTask
+            screen = "Tasks"
+            onOpenTask()
+        }
+    }
     val context = LocalContext.current
     val tasks = remember { mutableStateListOf<StudyTask>().apply { addAll(TaskStore.load(context)) } }
     DisposableEffect(context) {
@@ -138,8 +169,8 @@ private fun StudentApp(uid: String, studentName: String, onSignOut: () -> Unit) 
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
-    val (announcements, announcementError) = rememberAnnouncements(uid)
-    val notices = announcements.map { Notice(it.title, it.body, "Teacher announcement") }
+    val announcements = rememberAnnouncements(uid, notifyOnNew = true)
+    val coursework = rememberStudentCoursework(uid)
 
     Box(
         modifier = Modifier.fillMaxSize().background(
@@ -150,8 +181,9 @@ private fun StudentApp(uid: String, studentName: String, onSignOut: () -> Unit) 
             TextButton(onClick = onSignOut, modifier = Modifier.align(Alignment.End)) { Text("Sign out") }
             Column(modifier = Modifier.weight(1f)) {
                 when (screen) {
-                    "Home" -> HomePage(studentName, tasks, notices, onAdd = { screen = "Tasks" }, onNotifications = { screen = "Notifications" })
-                    "Tasks" -> TasksPage(uid, tasks, onAdd = { name, course ->
+                    "Home" -> HomePage(studentName, announcements, coursework,
+                        onNotifications = { screen = "Notifications" }, onTasks = { screen = "Tasks" })
+                    "Tasks" -> TasksPage(uid, coursework, tasks, focusedTask, onAdd = { name, course ->
                         val id = TaskStore.preferences(context).getInt("next_id", 4).coerceAtLeast((tasks.maxOfOrNull { it.id } ?: 0) + 1)
                         TaskStore.preferences(context).edit().putInt("next_id", id + 1).commit()
                         TaskStore.save(context, tasks + StudyTask(id, name, course))
@@ -162,10 +194,10 @@ private fun StudentApp(uid: String, studentName: String, onSignOut: () -> Unit) 
                         TaskStore.save(context, tasks.filterNot { it.id == id })
                         com.studybuddy.app.notifications.TaskNotifications.cancel(context, id)
                     })
-                    "Notifications" -> NotificationsPage(uid, announcements, announcementError, tasks, onAddTask = { screen = "Tasks" })
+                    "Notifications" -> NotificationsPage(uid, announcements.items, announcements.error)
                 }
             }
-            StudyNavigation(screen, listOf("Home", "Tasks", "Notifications")) { screen = it }
+            StudyNavigation(screen, listOf("Home", "Notifications", "Tasks")) { screen = it }
         }
     }
 }
@@ -261,68 +293,99 @@ private fun PrettyCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun HomePage(name: String, tasks: List<StudyTask>, notices: List<Notice>, onAdd: () -> Unit, onNotifications: () -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
-        Spacer(Modifier.height(16.dp))
-        PageTitle("Hello, ${name.ifBlank { "student" }}! ✨", "Let's make today productive.")
-        Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = Lavender)) {
-            Column(Modifier.fillMaxWidth().padding(20.dp)) {
-                Text("Your study overview", fontWeight = FontWeight.Bold, fontSize = 19.sp, color = Dark)
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text("${tasks.count { !it.done }}", fontSize = 30.sp, color = Purple, fontWeight = FontWeight.Bold)
-                        Text("To do", fontSize = 13.sp)
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text("${tasks.count { it.done }}", fontSize = 30.sp, color = Purple, fontWeight = FontWeight.Bold)
-                        Text("Completed", fontSize = 13.sp)
-                    }
+private fun HomePage(
+    name: String, announcements: AnnouncementFeed, coursework: StudentCourseworkState,
+    onNotifications: () -> Unit, onTasks: () -> Unit,
+) {
+    val context = LocalContext.current
+    val upcoming = coursework.items.filter { !it.done && it.due.time > System.currentTimeMillis() }.take(3)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Hello, ${name.ifBlank { "student" }}!", style = MaterialTheme.typography.headlineMedium, color = Dark)
+        Row {
+            TextButton(onClick = { context.startActivity(Intent(context, LessonActivity::class.java)) }) { Text("Study timer") }
+            TextButton(onClick = { context.startActivity(Intent(context, com.studybuddy.app.school.SchoolLessonsActivity::class.java)) }) {
+                Text("My lessons")
+            }
+        }
+        HomeSectionHeader("Recent announcements", "View notifications", onNotifications)
+        PrettyCard {
+            when {
+                announcements.error != null -> Text(announcements.error)
+                announcements.loading && announcements.items.isEmpty() -> Text("Loading announcements…")
+                else -> {
+                    val unread = announcements.items.count { !it.read }
+                    Text(if (unread == 0) "No unread notifications" else "$unread unread",
+                        style = MaterialTheme.typography.labelLarge, color = Purple)
+                    if (announcements.items.isEmpty()) Text("No announcements yet.")
                 }
             }
-        }
-        Spacer(Modifier.height(22.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Upcoming tasks", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Dark)
-            TextButton(onClick = onAdd) { Text("+ Add task") }
-        }
-        PrettyCard {
-            if (tasks.none { !it.done }) Text("All done — amazing work!", color = Purple)
-            tasks.filter { !it.done }.take(3).forEachIndexed { index, task ->
-                Text("•  ${task.name}", color = Dark, fontSize = 15.sp)
-                Text("    ${task.course}", fontSize = 12.sp, color = Color.Gray)
-                if (index < 2) Spacer(Modifier.height(14.dp))
+            announcements.items.take(3).forEach { item ->
+                Spacer(Modifier.height(8.dp))
+                Text(item.title, style = MaterialTheme.typography.titleMedium, color = Dark)
+                Text(item.type.label, style = MaterialTheme.typography.bodySmall)
             }
         }
-        Spacer(Modifier.height(22.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Latest updates", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Dark)
-            TextButton(onClick = onNotifications) { Text("View all") }
-        }
+        HomeSectionHeader("Upcoming assignments and exams", "View tasks", onTasks)
         PrettyCard {
-            notices.take(2).forEach { notice ->
-                Text("✦  ${notice.title}", fontWeight = FontWeight.SemiBold, color = Dark)
-                Text(notice.message, fontSize = 13.sp, color = Color.Gray)
-                Spacer(Modifier.height(10.dp))
+            when {
+                coursework.hasError -> Text("Couldn't load all upcoming coursework.")
+                coursework.loading && upcoming.isEmpty() -> Text("Loading coursework…")
+                upcoming.isEmpty() -> Text("No upcoming assignments or exams.")
+            }
+            if (upcoming.isNotEmpty()) {
+                upcoming.forEachIndexed { index, item ->
+                    if (index > 0) Spacer(Modifier.height(10.dp))
+                    Text(item.title, style = MaterialTheme.typography.titleMedium, color = Dark)
+                    val kind = if (item.type == "exam") "Exam" else "Assignment"
+                    Text("$kind · ${java.text.DateFormat.getDateTimeInstance().format(item.due)}",
+                        style = MaterialTheme.typography.bodySmall, color = Purple)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun TasksPage(uid: String, tasks: List<StudyTask>, onAdd: (String, String) -> Unit, onToggle: (Int, Boolean) -> Unit, onDelete: (Int) -> Unit) {
+private fun HomeSectionHeader(title: String, action: String, open: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = Dark)
+        TextButton(onClick = open) { Text(action) }
+    }
+}
+
+@Composable
+private fun TasksPage(uid: String, coursework: StudentCourseworkState, tasks: List<StudyTask>, focusedTask: Int?,
+                      onAdd: (String, String) -> Unit, onToggle: (Int, Boolean) -> Unit, onDelete: (Int) -> Unit) {
+    val context = LocalContext.current
     var dialog by remember { mutableStateOf(false) }
+    var reminderTaskId by rememberSaveable { mutableStateOf<Int?>(null) }
     var taskName by remember { mutableStateOf("") }
     var course by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+    val focusIndex = tasks.indexOfFirst { it.id == focusedTask }
+    LaunchedEffect(focusIndex) { if (focusIndex >= 0) listState.scrollToItem(focusIndex + 2) }
     Column(Modifier.fillMaxSize().padding(20.dp)) {
         Spacer(Modifier.height(16.dp))
-        PageTitle("My Tasks 📚", "Manage your homework and deadlines.")
-        Button(onClick = { dialog = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Purple), shape = RoundedCornerShape(14.dp)) {
-            Text("+  Add New Task")
+        PageTitle("My tasks", "Assignments, exams and personal tasks.")
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(onClick = { dialog = true }, colors = ButtonDefaults.buttonColors(containerColor = Purple)) { Text("Add personal task") }
         }
         Spacer(Modifier.height(17.dp))
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item { com.studybuddy.app.school.StudentCoursework(uid) }
+        LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item { StudentCoursework(uid, coursework) }
+            if (tasks.isNotEmpty()) item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("Personal tasks", style = MaterialTheme.typography.titleLarge)
+                    val pending = tasks.filterNot { it.done }
+                    if (pending.size > 1) TextButton(onClick = {
+                        val count = pending.count { com.studybuddy.app.notifications.TaskNotifications.show(context, it) }
+                        Toast.makeText(context, if (count > 0) "Sent $count reminders." else "Enable notifications in Settings.",
+                            Toast.LENGTH_SHORT).show()
+                    }) { Text("Remind all") }
+                }
+            }
             items(tasks, key = { it.id }) { task ->
                 PrettyCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -333,9 +396,15 @@ private fun TasksPage(uid: String, tasks: List<StudyTask>, onAdd: (String, Strin
                         }
                         TextButton(onClick = { onDelete(task.id) }) { Text("Delete") }
                     }
+                    if (!task.done) TextButton(onClick = { reminderTaskId = task.id }) { Text("Schedule reminder") }
                 }
             }
         }
+    }
+    reminderTaskId?.let { id ->
+        AlertDialog(onDismissRequest = { reminderTaskId = null }, text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) { TaskReminderCard(tasks, id) }
+        }, confirmButton = { TextButton(onClick = { reminderTaskId = null }) { Text("Close") } })
     }
     if (dialog) {
         AlertDialog(
@@ -359,42 +428,16 @@ private fun TasksPage(uid: String, tasks: List<StudyTask>, onAdd: (String, Strin
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NotificationsPage(uid: String, announcements: List<Announcement>, announcementError: String?, tasks: List<StudyTask>, onAddTask: () -> Unit) {
-    var showReminder by remember { mutableStateOf(false) }
-    var reminderTaskId by remember { mutableStateOf<Int?>(null) }
-    val schoolContext = LocalContext.current
+private fun NotificationsPage(uid: String, announcements: List<Announcement>, announcementError: String?) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp)) {
         Spacer(Modifier.height(16.dp))
-        PageTitle("Notifications", "Your reminders and announcements in one place.")
-        Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Lavender)) {
-            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("My lessons", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Dark)
-                Text("Keep track of your lesson times and current classes.", color = Purple)
-                Button(onClick = { schoolContext.startActivity(Intent(schoolContext, com.studybuddy.app.school.SchoolLessonsActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("View lessons") }
-            }
-        }
-        Spacer(Modifier.height(14.dp))
+        PageTitle("Notifications", "Announcements and personal reminders.")
         StudentAnnouncements(uid, announcements, announcementError)
         Spacer(Modifier.height(12.dp))
-        com.studybuddy.app.notifications.NotificationDemoCard(
-            tasks = tasks, onAddTask = onAddTask,
-            onPlanReminder = { id -> reminderTaskId = id; showReminder = true }
-        )
-        if (showReminder) {
-            AlertDialog(
-                onDismissRequest = { showReminder = false },
-                text = {
-                    Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-                        TaskReminderCard(tasks, reminderTaskId)
-                    }
-                },
-                confirmButton = { TextButton(onClick = { showReminder = false }) { Text("Close") } },
-            )
-        }
+        DailyReminderCard()
     }
 }
 
-// The user chooses a real task from the Tasks screen before testing the local notification.
 @Composable
 private fun TaskReminderCard(tasks: List<StudyTask>, initialTaskId: Int? = null) {
     val context = LocalContext.current
@@ -414,7 +457,7 @@ private fun TaskReminderCard(tasks: List<StudyTask>, initialTaskId: Int? = null)
 
     fun trySchedule() {
         val task = selectedTask ?: return
-        if (!com.studybuddy.app.notifications.DemoNotifications.enabled(context, "studybuddy_reminders")) {
+        if (!com.studybuddy.app.notifications.StudyNotificationChannels.enabled(context, "studybuddy_reminders")) {
             feedback = "Enable assignment notifications in Settings."
             return
         }
@@ -510,6 +553,10 @@ private fun TaskReminderCard(tasks: List<StudyTask>, initialTaskId: Int? = null)
             com.studybuddy.app.notifications.TaskNotifications.cancel(context, selectedTask.id)
             feedback = "Reminder canceled."
         }) { Text("Cancel task reminder") }
+        if (selectedTask != null) TextButton(onClick = {
+            feedback = if (com.studybuddy.app.notifications.TaskNotifications.show(context, selectedTask)) "Reminder sent."
+            else "Enable notifications in Settings."
+        }) { Text("Remind now") }
         if (feedback.isNotBlank()) Text(feedback, color = Purple, modifier = Modifier.padding(top = 12.dp))
         Spacer(Modifier.height(8.dp))
         Text(
@@ -521,10 +568,14 @@ private fun TaskReminderCard(tasks: List<StudyTask>, initialTaskId: Int? = null)
 
 @Composable
 private fun AdminPage(uid: String, onSignOut: () -> Unit) {
-    val context = LocalContext.current
-    val (announcements, loadError) = rememberAnnouncements(uid, teacher = true)
+    val (announcements, loadError, loading) = rememberAnnouncements(uid, teacher = true)
     var screen by rememberSaveable { mutableStateOf("Home") }
+    var showComposer by rememberSaveable { mutableStateOf(false) }
+    var showCoursework by rememberSaveable { mutableStateOf(false) }
     val screenState = rememberSaveableStateHolder()
+    BackHandler(enabled = screen != "Home" || showComposer) {
+        if (screen == "Home") showComposer = false else screen = "Home"
+    }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().background(
         Brush.verticalGradient(listOf(Color(0xFFFFF0F7), Color(0xFFF3EDFF), Color(0xFFEAF8FF)))
@@ -532,32 +583,75 @@ private fun AdminPage(uid: String, onSignOut: () -> Unit) {
         TextButton(onClick = onSignOut, modifier = Modifier.align(Alignment.End)) { Text("Sign out") }
         Box(Modifier.weight(1f)) {
             screenState.SaveableStateProvider(screen) {
-                Column(
-                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    if (screen == "Home") {
-                        PageTitle("Teacher Home", "Manage lessons and create announcements.")
-                        Button(onClick = {
-                            context.startActivity(Intent(context, com.studybuddy.app.school.SchoolLessonsActivity::class.java)
-                                .putExtra("teacher_mode", true))
-                        }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Purple)) {
-                            Text("Manage lessons")
+                if (screen == "Lessons") {
+                    Column(Modifier.fillMaxSize()) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected = !showCoursework, onClick = { showCoursework = false },
+                                label = { Text("Manage lessons") })
+                            FilterChip(selected = showCoursework, onClick = { showCoursework = true },
+                                label = { Text("Assignments and exams") })
                         }
-                        PrettyCard {
-                            TeacherAnnouncementComposer(uid) {
-                                screenState.removeState("Home")
-                                if (screen == "Home") screen = "Notifications"
+                        Box(Modifier.weight(1f)) {
+                            if (showCoursework) TeacherCourseworkPage(uid)
+                            else SchoolLessonsPage(uid, teacherMode = true)
+                        }
+                    }
+                } else {
+                    Column(
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (screen == "Home") {
+                            Text("Teacher Home", style = MaterialTheme.typography.headlineMedium, color = Dark)
+                            if (showComposer) {
+                                TextButton(onClick = { showComposer = false }) { Text("Close composer") }
+                                PrettyCard {
+                                    TeacherAnnouncementComposer(uid) {
+                                        showComposer = false
+                                        screen = "Notifications"
+                                    }
+                                }
+                            } else {
+                                Button(onClick = { showComposer = true }, modifier = Modifier.fillMaxWidth(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Purple)) {
+                                    Text("Create Announcement")
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = { screen = "Notifications" }) { Text("Notification history") }
+                                    TextButton(onClick = { showCoursework = false; screen = "Lessons" }) { Text("Lesson management") }
+                                }
+                                Text("Recent notification activity", style = MaterialTheme.typography.titleLarge)
+                                val deliveries = announcements.filter { it.status != "draft" }
+                                PrettyCard {
+                                    when {
+                                        loadError != null -> Text(loadError)
+                                        loading && deliveries.isEmpty() -> Text("Loading notification activity…")
+                                        deliveries.isEmpty() -> Text("No notifications submitted yet.")
+                                        else -> {
+                                            val totals = deliveries.groupingBy { it.deliveryState() }.eachCount()
+                                            Text(totals.entries.sortedBy { it.key.ordinal }
+                                                .joinToString(" · ") { (state, count) -> "${state.label} $count" },
+                                                style = MaterialTheme.typography.labelLarge, color = Purple)
+                                        }
+                                    }
+                                    deliveries.take(3).forEach { item ->
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(item.title, style = MaterialTheme.typography.titleMedium)
+                                        Text(item.deliveryLabel(), style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
                             }
+                        } else {
+                            PageTitle("Notifications", "Delivery history and student replies.")
+                            TeacherAnnouncementReplies(uid, announcements)
+                            TeacherNotificationHistory(uid, announcements, loadError)
                         }
-                    } else {
-                        PageTitle("Notifications", "Open drafts and review your send history.")
-                        TeacherNotificationHistory(uid, announcements, loadError)
                     }
                 }
             }
         }
-        StudyNavigation(screen, listOf("Home", "Notifications")) { screen = it }
+        StudyNavigation(screen, listOf("Home", "Notifications", "Lessons")) { screen = it }
     }
 }
 
@@ -568,6 +662,7 @@ private fun StudyNavigation(screen: String, destinations: List<String>, navigate
             val symbol = when (label) {
                 "Home" -> "⌂"
                 "Tasks" -> "✓"
+                "Lessons" -> "▤"
                 else -> "♧"
             }
             NavigationBarItem(
@@ -604,9 +699,4 @@ private fun scheduleTaskNotification(context: Context, task: StudyTask, whenMill
         com.studybuddy.app.notifications.TaskNotifications.schedule(context, task.id, whenMillis, true)
         true
     } catch (_: SecurityException) { false }
-}
-
-// This is a LOCAL Android notification demo, not a remote FCM push message.
-private fun showTaskReminderNotification(context: Context, task: StudyTask) {
-    com.studybuddy.app.notifications.TaskNotifications.show(context, task)
 }
