@@ -9,6 +9,11 @@ function setMessaging(value) { messaging = value; }
 async function deliverAnnouncement(event) {
   const { before, after } = event.data;
   if (!after.exists || after.get("status") !== "queued" || before.get("status") === "queued") return;
+  const image = after.get("imageJpeg");
+  if (image != null && (typeof image !== "string" || image.length > 49152 || !new RegExp("^/9j/([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$").test(image))) {
+    await after.ref.update({ status: "rejected", deliveryError: "INVALID_IMAGE", retryable: false });
+    return;
+  }
   const teacher = after.ref.parent.parent;
   const { teacherUid, announcementId } = event.params;
   const inboxId = `${teacherUid}_${announcementId}`;
@@ -63,9 +68,10 @@ async function deliverAnnouncement(event) {
       const student = db.collection("users").doc(uid);
       const inbox = student.collection("inbox").doc(inboxId);
       const delivery = await db.runTransaction(async (tx) => {
-        const [profile, teacherProfile, assignment, existing, directory] = await Promise.all([
+        const [profile, teacherProfile, assignment, existing, directory, discovery] = await Promise.all([
           tx.get(student), tx.get(teacher), tx.get(teacher.collection("students").doc(uid)), tx.get(inbox),
           tx.get(db.doc("directories/students")),
+          tx.get(student.collection("teachers").doc(teacherUid)),
         ]);
         const members = directory.exists ? directory.get("members") : teacherProfile.get("studentDirectory");
         let allowed = profile.get("role") === "student" &&
@@ -73,17 +79,20 @@ async function deliverAnnouncement(event) {
           (!members || Object.hasOwn(members, uid));
         if (allowed && linkKind) {
           let lessonId = linkId;
+          let standalone = false;
           if (linkKind === "coursework") {
             const coursework = await tx.get(teacher.collection("coursework").doc(linkId));
             lessonId = coursework.get("lessonId");
+            standalone = coursework.get("standalone") === true && !lessonId;
             allowed = (coursework.get("students") ?? []).includes(uid);
           }
           if (allowed && lessonId) {
             const lesson = await tx.get(teacher.collection("lessons").doc(lessonId));
             allowed = (lesson.get("students") ?? []).includes(uid);
-          } else allowed = false;
+          } else if (!standalone) allowed = false;
         }
         if (!allowed) return { received: Number(existing.exists), send: false };
+        if (!discovery.exists) tx.create(student.collection("teachers").doc(teacherUid), {});
         if (!existing.exists) {
           const imageJpeg = after.get("imageJpeg");
           tx.create(inbox, {

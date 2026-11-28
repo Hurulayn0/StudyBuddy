@@ -1,3 +1,0 @@
-I/lowmemorykiller(  309): Kill 'com.studybuddy.app.test' (16725), uid 10231, oom_score_adj 900 to free 130516kB rss, 32340kB swap, 0kB dmabuf_pss, 0kB dmabuf_rss; reason: min watermark is breached
-I/lowmemorykiller(  309): Kill 'com.studybuddy.app' (16511), uid 10230, oom_score_adj 0 to free 241536kB rss, 25060kB swap, 0kB dmabuf_pss, 0kB dmabuf_rss; reason: min watermark is breached even after kill
-I/Zygote  (  460): Process 16511 exited due to signal 9 (Killed)

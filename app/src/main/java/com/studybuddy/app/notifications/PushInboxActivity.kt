@@ -13,7 +13,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.google.firebase.auth.FirebaseAuth
 import com.studybuddy.app.AccountRole
 import com.studybuddy.app.rememberAccountSession
 import com.studybuddy.app.school.CourseworkLink
@@ -71,6 +70,8 @@ class PushInboxActivity : ComponentActivity() {
     }
 
     internal companion object {
+        fun openAnnouncement(context: Context, uid: String, id: String) = Intent(context, PushInboxActivity::class.java)
+            .putExtra("uid", uid).putExtra("announcement_id", id)
         fun openCoursework(context: Context, uid: String, link: CourseworkLink) = Intent(context, PushInboxActivity::class.java)
             .putExtra("uid", uid).putExtra("coursework_teacher", link.teacherUid).putExtra("coursework_id", link.id)
     }

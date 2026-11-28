@@ -88,14 +88,16 @@ private fun assignLessonStudents(uid: String, lesson: com.google.firebase.firest
     }.onSuccessTask { lesson.update("students", members) }
 
 @Composable
-internal fun StudentChecklist(students: List<DirectoryStudent>, selected: Set<String>, enabled: Boolean,
+internal fun StudentChecklist(students: List<DirectoryStudent>, selected: Set<String>, enabled: Boolean, searchable: Boolean = false,
                               onChange: (Set<String>) -> Unit) {
+    var search by remember { mutableStateOf("") }
+    if (searchable) OutlinedTextField(search, { search = it }, label = { Text("Search by name or email") }, singleLine = true)
     Text("Students")
     Row {
         TextButton(enabled = enabled, onClick = { onChange(students.map { it.id }.toSet()) }) { Text("Select All") }
         TextButton(enabled = enabled, onClick = { onChange(emptySet()) }) { Text("Deselect All") }
     }
-    students.forEach { student ->
+    students.filter { !searchable || it.label.contains(search.trim(), true) || it.email.contains(search.trim(), true) }.forEach { student ->
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Checkbox(student.id in selected, modifier = Modifier.testTag("student-${student.id}"), onCheckedChange = {
                 onChange(if (it) selected + student.id else selected - student.id)
@@ -398,69 +400,75 @@ internal fun rememberStudentCoursework(uid: String): StudentCourseworkState {
     val context = LocalContext.current
     val records = remember(uid) { mutableStateMapOf<String, List<CourseworkItem>>() }
     val errors = remember(uid) { mutableStateMapOf<String, Boolean>() }
+    val loaded = remember(uid) { mutableStateMapOf<String, Boolean>() }
     val completed = remember(uid) { mutableStateMapOf<String, Set<String>>() }
-    var loading by remember(uid) { mutableStateOf(true) }
+    var teacherLoading by remember(uid) { mutableStateOf(true) }
     DisposableEffect(uid) {
+        var active = true
+        var teachers = emptySet<String>()
+        var desiredKeys = emptySet<String>()
         val listeners = mutableMapOf<String, com.google.firebase.firestore.ListenerRegistration>()
         val progressListeners = mutableMapOf<String, com.google.firebase.firestore.ListenerRegistration>()
         val prefs = SchoolSchedule.prefs(context)
-        fun updateLessons() {
+        fun refresh() {
+            if (!active) return
             val lessons = SchoolSchedule.load(context).filter { it.owner == uid && it.scopeVerified && '/' in it.cloudId }
                 .map { it.cloudId }.toSet()
-            val teachers = lessons.map { it.substringBefore('/') }.toSet()
-            for (removed in progressListeners.keys.toSet() - teachers) {
-                progressListeners.remove(removed)?.remove()
-                completed.remove(removed)
-                errors.remove("progress:$removed")
+            val queries = mutableMapOf<String, Pair<String, String?>>()
+            lessons.forEach { queries[it] = it.substringBefore('/') to it.substringAfter('/') }
+            teachers.forEach { queries["standalone:$it"] = it to null }
+            desiredKeys = queries.keys.toSet()
+            for (removed in listeners.keys.toSet() - desiredKeys) {
+                listeners.remove(removed)?.remove(); records.remove(removed); loaded.remove(removed); errors.remove(removed)
             }
-            for (teacher in teachers - progressListeners.keys) {
+            val owners = queries.values.map { it.first }.toSet()
+            for (removed in progressListeners.keys.toSet() - owners) {
+                progressListeners.remove(removed)?.remove(); completed.remove(removed); errors.remove("progress:$removed")
+            }
+            for (teacher in owners - progressListeners.keys) {
                 progressListeners[teacher] = courseworkProgress(uid, teacher).addSnapshotListener { snapshot, failure ->
-                    if (teacher !in progressListeners) return@addSnapshotListener
+                    if (!active) return@addSnapshotListener
                     errors["progress:$teacher"] = failure != null
-                    if (snapshot != null) completed[teacher] = snapshot.documents.filter { it.getBoolean("done") == true }
-                        .map { it.id }.toSet()
+                    if (snapshot != null) completed[teacher] = snapshot.documents.filter { it.getBoolean("done") == true }.map { it.id }.toSet()
                 }
             }
-            for (removed in listeners.keys.toSet() - lessons) {
-                listeners.remove(removed)?.remove()
-                records.remove(removed)
-                errors.remove(removed)
-            }
-            for (lesson in lessons - listeners.keys) {
-                listeners[lesson] = userDocument(lesson.substringBefore('/')).collection("coursework")
-                    .whereEqualTo("lessonId", lesson.substringAfter('/')).whereArrayContains("students", uid)
-                    .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { result, failure ->
-                        if (lesson !in listeners || result?.metadata?.isFromCache == true) return@addSnapshotListener
-                        errors[lesson] = failure != null
-                        records[lesson] = result?.documents?.mapNotNull { doc ->
-                            CourseworkItem(CourseworkLink(lesson.substringBefore('/'), doc.id),
-                                doc.getString("title") ?: return@mapNotNull null,
-                                doc.getString("body").orEmpty(), doc.getString("type").orEmpty(),
-                                doc.getDate("due") ?: return@mapNotNull null)
+            for ((key, scope) in queries.filterKeys { it !in listeners }) {
+                loaded[key] = false
+                val (teacher, lesson) = scope
+                val collection = userDocument(teacher).collection("coursework")
+                val query = if (lesson == null) collection.whereEqualTo("standalone", true) else collection.whereEqualTo("lessonId", lesson)
+                listeners[key] = query.whereArrayContains("students", uid)
+                    .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, failure ->
+                        if (!active || key !in desiredKeys || (snapshot?.metadata?.isFromCache == true && failure == null)) return@addSnapshotListener
+                        loaded[key] = true
+                        errors[key] = failure != null
+                        records[key] = snapshot?.documents?.mapNotNull { doc ->
+                            CourseworkItem(CourseworkLink(teacher, doc.id), doc.getString("title") ?: return@mapNotNull null,
+                                doc.getString("body").orEmpty(), doc.getString("type").orEmpty(), doc.getDate("due") ?: return@mapNotNull null)
                         }.orEmpty()
                     }
             }
-            loading = false
         }
-        val schedule = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == "lessons") updateLessons()
-        }
+        val schedule = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == "lessons") refresh() }
         prefs.registerOnSharedPreferenceChangeListener(schedule)
-        updateLessons()
+        val discovery = userDocument(uid).collection("teachers").addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, failure ->
+            if (!active || (snapshot?.metadata?.isFromCache == true && failure == null)) return@addSnapshotListener
+            teacherLoading = false
+            errors["teachers"] = failure != null
+            teachers = snapshot?.documents?.map { it.id }?.toSet().orEmpty()
+            refresh()
+        }
+        refresh()
         onDispose {
-            prefs.unregisterOnSharedPreferenceChangeListener(schedule)
-            listeners.values.forEach { it.remove() }
-            listeners.clear()
-            progressListeners.values.forEach { it.remove() }
-            progressListeners.clear()
+            active = false; discovery.remove(); prefs.unregisterOnSharedPreferenceChangeListener(schedule)
+            listeners.values.forEach { it.remove() }; progressListeners.values.forEach { it.remove() }
         }
     }
-    val items = records.values.flatten().sortedBy { it.due }.map { item ->
+    val items = records.values.flatten().distinctBy { it.link }.sortedBy { it.due }.map { item ->
         item.copy(done = completed[item.link.teacherUid]?.contains(item.link.id) == true)
     }
-    return StudentCourseworkState(items, loading, errors.values.any { it })
+    return StudentCourseworkState(items, teacherLoading || loaded.values.any { !it }, errors.values.any { it })
 }
-
 @Composable
 internal fun StudentCoursework(uid: String, coursework: StudentCourseworkState = rememberStudentCoursework(uid)) {
     val context = LocalContext.current

@@ -92,3 +92,6 @@ crashlytics-build.properties
 
 # Local emulator display tools
 /.local-tools/
+
+# Local manual-test files
+/tmp/

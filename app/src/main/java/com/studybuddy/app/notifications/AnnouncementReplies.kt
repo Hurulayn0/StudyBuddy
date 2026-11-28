@@ -76,7 +76,7 @@ internal fun TeacherAnnouncementReplies(uid: String, announcements: List<Announc
     var retry by remember(uid) { mutableIntStateOf(0) }
     var visibleCount by rememberSaveable(uid) { mutableLongStateOf(30L) }
     val (students) = rememberTeacherStudents(uid)
-    val names = students.associate { it.id to it.label }
+    val names = students.associate { it.id to (it.name.takeIf { name -> name.isNotBlank() && name != "Student" } ?: it.email.ifBlank { it.label }) }
     val titles = announcements.associate { it.id to it.title }
     DisposableEffect(uid, visibleCount, retry) {
         val registration = userDocument(uid).collection("announcementReplies")

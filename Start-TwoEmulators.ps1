@@ -5,7 +5,7 @@ $sdk=Join-Path $env:LOCALAPPDATA 'Android\Sdk'
 $adb=Join-Path $sdk 'platform-tools\adb.exe'
 $emu=Join-Path $sdk 'emulator\emulator.exe'
 $scrcpy=Join-Path $PSScriptRoot '.local-tools\scrcpy-win64-v5.0.1\scrcpy.exe'
-if(-not(Test-Path -LiteralPath $scrcpy)){throw 'Install the official scrcpy v5.0.1 Windows release into .local-tools first. See TWO_DEVICE_DEMO_TR.md.'}
+if(-not(Test-Path -LiteralPath $scrcpy)){throw 'Install the official scrcpy v5.0.1 Windows release into .local-tools first.'}
 $env:ADB=$adb
 $targets=@(@{Name='StudyBuddyTeacherDemo';Port=5556;Title='StudyBuddy-Teacher';X=80},@{Name='StudyBuddyStudentDemo';Port=5558;Title='StudyBuddy-Student';X=600})
 foreach($t in $targets){

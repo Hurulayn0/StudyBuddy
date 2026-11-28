@@ -6,9 +6,6 @@ import android.app.Notification
 import android.app.AlarmManager
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -22,7 +19,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -308,22 +304,23 @@ private fun HomePage(
                 Text("My lessons")
             }
         }
-        HomeSectionHeader("Recent announcements", "View notifications", onNotifications)
+        HomeSectionHeader("Recent Notifications", "View notifications", onNotifications)
         PrettyCard {
             when {
                 announcements.error != null -> Text(announcements.error)
                 announcements.loading && announcements.items.isEmpty() -> Text("Loading announcements…")
-                else -> {
-                    val unread = announcements.items.count { !it.read }
-                    Text(if (unread == 0) "No unread notifications" else "$unread unread",
-                        style = MaterialTheme.typography.labelLarge, color = Purple)
-                    if (announcements.items.isEmpty()) Text("No announcements yet.")
-                }
+                announcements.items.isEmpty() -> Text("No announcements yet.")
             }
             announcements.items.take(3).forEach { item ->
-                Spacer(Modifier.height(8.dp))
-                Text(item.title, style = MaterialTheme.typography.titleMedium, color = Dark)
-                Text(item.type.label, style = MaterialTheme.typography.bodySmall)
+                Column(Modifier.fillMaxWidth().clickable {
+                    context.startActivity(com.studybuddy.app.notifications.PushInboxActivity.openAnnouncement(context,
+                        com.studybuddy.app.notifications.FirebaseConnection.auth().currentUser?.uid ?: return@clickable, item.id))
+                }.padding(vertical = 8.dp)) {
+                    Text(item.title, style = MaterialTheme.typography.titleMedium, color = Dark)
+                    Text(item.body, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(item.type.label + " · " + if (item.read) "Read" else "Unread", style = MaterialTheme.typography.bodySmall)
+                    (item.submittedAt ?: item.createdAt)?.let { Text(java.text.DateFormat.getDateTimeInstance().format(it), style = MaterialTheme.typography.bodySmall) }
+                }
             }
         }
         HomeSectionHeader("Upcoming assignments and exams", "View tasks", onTasks)

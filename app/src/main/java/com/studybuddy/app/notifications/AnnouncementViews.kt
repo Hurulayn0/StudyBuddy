@@ -43,7 +43,8 @@ internal fun TeacherAnnouncementComposer(uid: String, onDraftSaved: () -> Unit) 
     var imageJpeg by rememberSaveable { mutableStateOf<String?>(null) }
     var attachmentBlocked by rememberSaveable { mutableStateOf(false) }
     var selected by rememberSaveable(uid) { mutableStateOf(arrayListOf<String>()) }
-    var audience by rememberSaveable { mutableStateOf("all") }
+    var submissionId by rememberSaveable(uid) { mutableStateOf(userDocument(uid).collection("announcements").document().id) }
+    var newDueMillis by rememberSaveable { mutableStateOf(System.currentTimeMillis() + 86_400_000L) }
     var selectedLink by rememberSaveable { mutableStateOf<String?>(null) }
     var linkMenu by remember { mutableStateOf(false) }
     val links = remember(uid) { mutableStateMapOf<String, String>() }
@@ -78,19 +79,18 @@ internal fun TeacherAnnouncementComposer(uid: String, onDraftSaved: () -> Unit) 
     val link = selectedLink
     val lessonId = link?.let { if (it.startsWith("lesson/")) it.substringAfter('/') else courseworkLessons[it] }
     val allowed = roster.filter {
-        link == null || (it.id in linkMembers[link].orEmpty() && it.id in linkMembers["lesson/$lessonId"].orEmpty())
+        link == null || (it.id in linkMembers[link].orEmpty() && (lessonId == null || it.id in linkMembers["lesson/$lessonId"].orEmpty()))
     }
-    val recipients = allowed.filter { audience != "selected" || it.id in selected }.map { it.id }
+    val recipients = allowed.filter { it.id in selected }.map { it.id }
     val valid = !saving && !attachmentBlocked && directoryMessage == null && title.isNotBlank() && body.isNotBlank() &&
-        recipients.size in 1..200 && (link == null || link in links) && (audience != "lesson" || lessonId != null)
+        recipients.size in 1..200 && (link == null || link in links)
 
     fun save(sendNow: Boolean, schedule: Date? = null) {
         saving = true
         feedback = ""
-        collection.document().set(announcementFields(
-            title, body, type.wireValue, recipients, link?.substringBefore('/'), link?.substringAfter('/'),
-            lessonId, dueDates[link], sendNow, schedule, imageJpeg,
-        )).addOnCompleteListener { task ->
+        saveAnnouncementSubmission(uid, submissionId, title, body, type.wireValue, recipients,
+            link?.substringBefore('/'), link?.substringAfter('/'), Date(newDueMillis), sendNow, schedule, imageJpeg,
+        ).addOnCompleteListener { task ->
             saving = false
             if (task.isSuccessful) {
                 title = ""
@@ -98,9 +98,10 @@ internal fun TeacherAnnouncementComposer(uid: String, onDraftSaved: () -> Unit) 
                 type = AnnouncementType.GENERAL
                 scheduledTimeMillis = null
                 imageJpeg = null
+                selected.clear()
+                submissionId = collection.document().id
                 onDraftSaved()
-            } else feedback = if (imageJpeg != null) announcementImageSaveError(task.exception)
-                else "Couldn't save the announcement. Check your connection and student access."
+            } else feedback = announcementImageSaveError(task.exception)
         }
     }
 
@@ -128,7 +129,6 @@ internal fun TeacherAnnouncementComposer(uid: String, onDraftSaved: () -> Unit) 
             DropdownMenu(linkMenu, { linkMenu = false }) {
                 DropdownMenuItem(text = { Text("No linked record") }, onClick = {
                     selectedLink = null
-                    if (audience == "lesson") audience = "all"
                     linkMenu = false
                 })
                 links.entries.sortedBy { it.value }.forEach { (key, label) ->
@@ -139,13 +139,20 @@ internal fun TeacherAnnouncementComposer(uid: String, onDraftSaved: () -> Unit) 
                 }
             }
         }
-        directoryMessage?.let { Text(it) }
-        FlowRow {
-            if (link == null) FilterChip(audience == "all", { audience = "all" }, { Text("All Students") }, enabled = !saving)
-            if (lessonId != null) FilterChip(audience != "selected", { audience = "lesson" }, { Text("Students in Selected Lesson") }, enabled = !saving)
-            FilterChip(audience == "selected", { audience = "selected" }, { Text("Selected Students") }, enabled = !saving)
+        if (type != AnnouncementType.GENERAL && link?.startsWith("coursework/") != true) {
+            TextButton(enabled = !saving, onClick = {
+                val date = Calendar.getInstance().apply { timeInMillis = newDueMillis }
+                DatePickerDialog(context, { _, y, m, d ->
+                    TimePickerDialog(context, { _, h, minute ->
+                        date.set(y, m, d, h, minute, 0); date.set(Calendar.MILLISECOND, 0)
+                        newDueMillis = date.timeInMillis
+                    }, date.get(Calendar.HOUR_OF_DAY), date.get(Calendar.MINUTE), true).show()
+                }, date.get(Calendar.YEAR), date.get(Calendar.MONTH), date.get(Calendar.DAY_OF_MONTH)).show()
+            }) { Text("Due " + formatDate(Date(newDueMillis))) }
         }
-        if (audience == "selected") StudentChecklist(allowed, selected.toSet(), !saving) { selected = ArrayList(it) }
+        directoryMessage?.let { Text(it) }
+        Text("Selected Students", style = MaterialTheme.typography.titleMedium)
+        StudentChecklist(allowed, selected.toSet(), !saving, searchable = true) { selected = ArrayList(it) }
         if (allowed.isEmpty() && directoryMessage == null) Text("No eligible students for this announcement.")
         FlowRow {
             TextButton(enabled = valid, onClick = { save(false) }) { Text("Save draft") }
@@ -436,6 +443,10 @@ internal fun AnnouncementReminderDialog(
             feedback = "Allow notifications to schedule a reminder."
             return
         }
+        if (!AnnouncementNotifications.exactAlarmsAllowed(context)) {
+            feedback = "Allow Alarms & reminders to receive this reminder at the selected time, then save again."
+            return
+        }
         val task = item.courseworkLink()
         val exact = if (task == null) AnnouncementNotifications.schedule(context, uid, item.id, at)
             else AnnouncementNotifications.scheduleCourseworkReminder(context, uid, task, item.id, at)
@@ -443,8 +454,20 @@ internal fun AnnouncementReminderDialog(
             else "Reminder scheduled. It may be delayed without exact alarm access."
     }
 
+    val exactPermission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (AnnouncementNotifications.exactAlarmsAllowed(context)) schedule()
+        else feedback = "Exact alarm access was not allowed. No new reminder was saved."
+    }
+    fun requestExactAccess() {
+        feedback = "Allow Alarms & reminders, then return here. Your selected time is kept."
+        runCatching { exactPermission.launch(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+            android.net.Uri.parse("package:" + context.packageName))) }
+            .onFailure { feedback = "Open Android Settings → Apps → Special app access → Alarms & reminders and allow StudyBuddy, then save again." }
+    }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) schedule() else feedback = "Notification permission was denied."
+        if (!granted) feedback = "Notification permission was denied."
+        else if (!AnnouncementNotifications.exactAlarmsAllowed(context)) requestExactAccess()
+        else schedule()
     }
     AlertDialog(
         onDismissRequest = dismiss,
@@ -500,6 +523,7 @@ internal fun AnnouncementReminderDialog(
                 if (Build.VERSION.SDK_INT >= 33 &&
                     context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
                 ) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                else if (!AnnouncementNotifications.exactAlarmsAllowed(context)) requestExactAccess()
                 else schedule()
             }) { Text("Save") }
         },

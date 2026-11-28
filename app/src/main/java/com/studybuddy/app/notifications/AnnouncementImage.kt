@@ -3,6 +3,9 @@ package com.studybuddy.app.notifications
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.content.Intent
 import android.net.Uri
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -34,7 +37,7 @@ internal fun readAnnouncementImage(resolver: ContentResolver, uri: Uri): String?
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
     val largestSide = maxOf(bounds.outWidth, bounds.outHeight)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || bounds.outMimeType !in setOf("image/jpeg", "image/png")) return null
     var sample = 1
     while (largestSide / sample > MAX_IMAGE_SIDE * 2) sample *= 2
     val bitmap = resolver.openInputStream(uri)?.use {
@@ -46,14 +49,17 @@ internal fun readAnnouncementImage(resolver: ContentResolver, uri: Uri): String?
             val scale = minOf(1f, side.toFloat() / maxOf(bitmap.width, bitmap.height))
             val scaled = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1),
                 (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+            val opaque = Bitmap.createBitmap(scaled.width, scaled.height, Bitmap.Config.ARGB_8888)
+            Canvas(opaque).apply { drawColor(Color.WHITE); drawBitmap(scaled, 0f, 0f, null) }
             try {
-                for (quality in listOf(80, 65, 50, 35, 20)) {
+                for (quality in listOf(92, 85, 75, 65, 50, 35, 20)) {
                     output.reset()
-                    if (scaled.compress(Bitmap.CompressFormat.JPEG, quality, output) && output.size() <= MAX_JPEG_BYTES) {
+                    if (opaque.compress(Bitmap.CompressFormat.JPEG, quality, output) && output.size() <= MAX_JPEG_BYTES) {
                         return Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
                     }
                 }
             } finally {
+                opaque.recycle()
                 if (scaled !== bitmap) scaled.recycle()
             }
         }
@@ -63,16 +69,20 @@ internal fun readAnnouncementImage(resolver: ContentResolver, uri: Uri): String?
     }
 }
 
-internal fun announcementImageSaveError(error: Exception?): String = when ((error as? FirebaseFirestoreException)?.code) {
-    FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-        "Firestore denied this save. Published rules must allow imageJpeg, and each selected student must be authorized. The image is still attached."
-    FirebaseFirestoreException.Code.UNAVAILABLE -> "Couldn't save the image. Check your connection and try again."
-    else -> "Couldn't save the announcement. The image is still attached. Try again."
+internal fun announcementImageSaveError(error: Exception?): String {
+    generateSequence<Throwable>(error) { it.cause }.filterIsInstance<AnnouncementValidationException>().firstOrNull()?.let { return it.message.orEmpty() }
+    return when ((error as? FirebaseFirestoreException)?.code) {
+        FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+        "Firestore denied this save (PERMISSION_DENIED). Your draft and any attached image are kept. This can mean unpublished attachment/coursework rules or changed recipient access; the server does not disclose which rule failed."
+        FirebaseFirestoreException.Code.UNAVAILABLE -> "Couldn't save (UNAVAILABLE). Your draft and any attached image are kept. Check your connection and retry."
+        else -> "Couldn't save the announcement. Your draft and any attached image are kept. Try again."
+    }
 }
 
 internal fun decodeAnnouncementImage(image: String): Bitmap? = runCatching {
     if (image.length !in 1..MAX_ENCODED_LENGTH) return null
     val bytes = Base64.decode(image, Base64.NO_WRAP)
+    if (bytes.size !in 1..MAX_JPEG_BYTES) return null
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     if (bounds.outMimeType != "image/jpeg" || bounds.outWidth !in 1..MAX_IMAGE_SIDE || bounds.outHeight !in 1..MAX_IMAGE_SIDE) return null
@@ -84,12 +94,16 @@ internal fun AnnouncementImagePicker(
     image: String?, enabled: Boolean, onBlocked: (Boolean) -> Unit, onChange: (String?) -> Unit,
 ) {
     val resolver = LocalContext.current.contentResolver
+    var ownedPermission by rememberSaveable { mutableStateOf(false) }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     val update by rememberUpdatedState(onChange)
     val updateBlocked by rememberUpdatedState(onBlocked)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
+            ownedPermission = resolver.persistedUriPermissions.none { it.uri == uri } && runCatching {
+                resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION); true
+            }.getOrDefault(false)
             error = null
             updateBlocked(true)
             chosen = uri.toString()
@@ -98,12 +112,14 @@ internal fun AnnouncementImagePicker(
     LaunchedEffect(chosen) {
         val uri = chosen?.let(Uri::parse) ?: return@LaunchedEffect
         val result = withContext(Dispatchers.IO) { runCatching { readAnnouncementImage(resolver, uri) } }
+        if (ownedPermission) runCatching { resolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        ownedPermission = false
         val encoded = result.getOrNull()
         error = when {
             encoded != null -> null
-            result.exceptionOrNull() is SecurityException -> "Access to this image expired. Select it again."
+            result.exceptionOrNull() is SecurityException -> "Access to this image was denied or expired. Select it again."
             result.exceptionOrNull() is ImageCompressionException -> "This image couldn't be compressed to 36 KiB. Choose a smaller photo."
-            else -> "Couldn't read this image. Select a supported photo."
+            else -> "Couldn't read this image. Choose a JPEG/JPG or PNG file."
         }
         if (encoded != null) update(encoded)
         chosen = null
@@ -111,7 +127,7 @@ internal fun AnnouncementImagePicker(
     }
     image?.let { AnnouncementImage(it, description = "Selected image preview", maximumHeight = 148) }
     Row {
-        TextButton(enabled = enabled && chosen == null, onClick = { picker.launch(arrayOf("image/*")) }) {
+        TextButton(enabled = enabled && chosen == null, onClick = { picker.launch(arrayOf("image/jpeg", "image/png")) }) {
             Text(if (image == null) "Attach image" else "Replace image")
         }
         if (image != null || error != null) TextButton(enabled = enabled && chosen == null, onClick = {

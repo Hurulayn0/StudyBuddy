@@ -28,6 +28,7 @@ internal object AnnouncementNotifications {
     private const val PREVIOUS_PUSH = "teacher_announcements_v2"
     private const val MIGRATED_PUSH = "teacher_announcements_v3"
     private const val REMINDER = "announcement_reminders"
+    private const val ALERT_REMINDER = "announcement_reminders_v2"
     private const val NOTIFICATION_ID = 9500
     const val SNOOZE_ACTION = "com.studybuddy.app.SNOOZE_ANNOUNCEMENT"
     private const val DEDUP_WINDOW = 2 * 24 * 60 * 60 * 1000L
@@ -35,10 +36,24 @@ internal object AnnouncementNotifications {
 
     fun createChannels(context: Context) {
         pushChannel(context.getSystemService(NotificationManager::class.java))
-        context.getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(REMINDER, "Personal announcement reminders", NotificationManager.IMPORTANCE_DEFAULT)
-        )
+        reminderChannel(context.getSystemService(NotificationManager::class.java))
     }
+
+    internal fun reminderChannel(manager: NotificationManager): String {
+        if (manager.getNotificationChannel(ALERT_REMINDER) != null) return ALERT_REMINDER
+        val old = manager.getNotificationChannel(REMINDER)
+        // Upgrade our former default, while preserving explicit user choices and blocked channels.
+        if (old != null && (Build.VERSION.SDK_INT < 30 || old.importance == NotificationManager.IMPORTANCE_NONE ||
+            old.hasUserSetImportance() || old.hasUserSetSound())) return REMINDER
+        manager.createNotificationChannel(NotificationChannel(ALERT_REMINDER, "Personal announcement reminders", NotificationManager.IMPORTANCE_HIGH).apply {
+            setSound(Settings.System.DEFAULT_NOTIFICATION_URI, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build())
+            enableVibration(true)
+        })
+        return ALERT_REMINDER
+    }
+
+    internal fun exactAlarmsAllowed(context: Context): Boolean = Build.VERSION.SDK_INT < 31 ||
+        context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
 
     private fun pushChannel(manager: NotificationManager): String {
         if (manager.getNotificationChannel(MIGRATED_PUSH) != null) return MIGRATED_PUSH
@@ -161,7 +176,7 @@ internal object AnnouncementNotifications {
         if (at == 0L || at > System.currentTimeMillis()) return
         reminders(context).edit().remove(key).commit()
         val target = reminders(context).getString("target:$key", id) ?: id
-        if (authorized(uid, target) && canNotify(context)) show(context, uid, id, REMINDER, openId = target)
+        if (authorized(uid, target) && canNotify(context)) show(context, uid, id, reminderChannel(context.getSystemService(NotificationManager::class.java)), openId = target)
     }
 
     @Synchronized
@@ -207,14 +222,14 @@ internal object AnnouncementNotifications {
             Intent(context, PushInboxActivity::class.java).setData(uri(uid, openId))
                 .putExtra("uid", uid).putExtra("announcement_id", openId)
         ).getPendingIntent(0, PendingIntent.FLAG_IMMUTABLE)
-        val push = channel != REMINDER
+        val push = channel != REMINDER && channel != ALERT_REMINDER
         val description = item?.body?.take(500) ?: "Tap to open the announcement."
         val builder = Notification.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification_book)
             .setContentTitle(item?.title ?: if (push) "New teacher announcement" else "Announcement reminder")
             .setContentText(description)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true)
+            .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(push)
         if (push) {
             builder.setCategory(Notification.CATEGORY_MESSAGE)
             val image = item?.imageJpeg?.let(::decodeAnnouncementImage)

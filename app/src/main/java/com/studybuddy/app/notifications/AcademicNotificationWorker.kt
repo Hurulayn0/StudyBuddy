@@ -119,11 +119,14 @@ class AcademicNotificationWorker(context: Context, params: WorkerParameters) : W
         val inboxId = inputData.getString("inbox") ?: return Result.failure()
         val action = inputData.getString("action") ?: return Result.failure()
         val context = applicationContext
-        if (!recordId.matches(uid) || !recordId.matches(inboxId) || !FirebaseConnection.initialize(context) ||
-            FirebaseConnection.auth().currentUser?.uid != uid) return Result.failure()
+        if (!recordId.matches(uid) || !recordId.matches(inboxId) || !FirebaseConnection.initialize(context)) return Result.failure()
         if (action == ENRICH && !AnnouncementNotifications.hasActivePush(context, uid, inboxId)) return Result.success()
 
         return try {
+            // Auth can restore its encrypted cache after a cold background process starts.
+            val deadline = android.os.SystemClock.elapsedRealtime() + 2500
+            while (FirebaseConnection.auth().currentUser == null && android.os.SystemClock.elapsedRealtime() < deadline) Thread.sleep(50)
+            if (FirebaseConnection.auth().currentUser?.uid != uid) return Result.failure()
             val record = Tasks.await(userDocument(uid).collection("inbox").document(inboxId).get(Source.SERVER), 12, TimeUnit.SECONDS)
             val item = record.toAnnouncement() ?: return Result.failure()
             if (FirebaseConnection.auth().currentUser?.uid != uid) return Result.failure()

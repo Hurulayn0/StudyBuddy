@@ -31,6 +31,14 @@
         { "fieldPath": "lessonId", "order": "ASCENDING" },
         { "fieldPath": "students", "arrayConfig": "CONTAINS" }
       ]
+    },
+    {
+      "collectionGroup": "coursework",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "standalone", "order": "ASCENDING" },
+        { "fieldPath": "students", "arrayConfig": "CONTAINS" }
+      ]
     }
   ],
   "fieldOverrides": [

@@ -67,18 +67,19 @@ class ImageReplyHomeTest {
 
         val draftTitle = "Audience draft $run ${UUID.randomUUID()}"
         openComposer(draftTitle)
-        click("Selected Students")
+        compose.onNodeWithText("Selected Students").assertExists()
         assertSelection(false)
         click("Select All")
         assertSelection(true)
         click("Deselect All")
         assertSelection(false)
-        click("All Students")
+        compose.onNodeWithText("All Students").assertDoesNotExist()
+        click("Select All")
         click("Save draft")
         assertEquals(setOf(student, otherStudent), (announcement(draftTitle).get("targets") as List<*>).toSet())
 
         val first = "studybuddy-first-$run.jpg"
-        val replacement = "studybuddy-replacement-$run.jpg"
+        val replacement = "studybuddy-replacement-$run.png"
         val attachments = listOf(mediaFile(first, Color.BLUE), mediaFile(replacement, Color.MAGENTA))
         try {
             val invalid = File.createTempFile("invalid-image", ".jpg", context.cacheDir)
@@ -111,10 +112,21 @@ class ImageReplyHomeTest {
             val jpeg = checkNotNull(decodeAnnouncementImage(encoded))
             try { assertTrue(Color.red(jpeg.getPixel(0, 0)) > 220 && Color.blue(jpeg.getPixel(0, 0)) > 220) }
             finally { jpeg.recycle() }
+            val work = Tasks.await(userDocument(teacher).collection("coursework").document(picture.id).get(Source.SERVER), 15, TimeUnit.SECONDS)
+            assertEquals(imageTitle, work.getString("title"))
+            assertEquals(true, work.getBoolean("standalone"))
+            assertEquals(listOf(student), work.get("students"))
+            assertTrue(checkNotNull(work.getDate("due")).after(java.util.Date()))
             awaitTeacherReply(picture.id, imageReply)
 
             click("Home")
             sendPlainAndVerifyReply()
+            openComposer("Exam task $run")
+            selectOneStudent()
+            click("Exam")
+            click("Send Now")
+            val exam = announcement("Exam task $run")
+            assertTrue(Tasks.await(userDocument(teacher).collection("coursework").document(exam.id).get(Source.SERVER), 15, TimeUnit.SECONDS).exists())
         } finally {
             attachments.forEach { context.contentResolver.delete(it, null, null) }
         }
@@ -165,10 +177,17 @@ class ImageReplyHomeTest {
         waitText("No upcoming assignments or exams.")
         signIn("student")
         waitText("Hello, student-device!")
-        waitText("6 unread")
-        waitText("Recent announcements")
+        compose.waitUntil(25_000) { compose.onAllNodesWithText("Unread", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        waitText("Recent Notifications")
         waitText("Device assignment")
         waitText("Device exam")
+        val homeNotices=Tasks.await(userDocument(student).collection("inbox").orderBy("sentAt",com.google.firebase.firestore.Query.Direction.DESCENDING).get(Source.SERVER),15,TimeUnit.SECONDS).documents
+        homeNotices.take(3).forEach { compose.onNodeWithText(it.getString("title")!!).assertExists() }
+        homeNotices.drop(3).forEach { compose.onNodeWithText(it.getString("title")!!).assertDoesNotExist() }
+        val latest=homeNotices.first().getString("title")!!
+        compose.onNodeWithText(latest).performScrollTo().performClick()
+        waitText(latest)
+        click("‹ Back")
         click("Study timer")
         waitText("Study time")
         click("‹ Back")
@@ -184,8 +203,61 @@ class ImageReplyHomeTest {
 
         receiveAndReply(imageTitle, imageReply, image = true)
         receiveAndReply(plainTitle, plainReply, image = false)
+        click("Home")
+        click("View tasks")
+        waitText(imageTitle)
+        waitText("Exam task $run", 120_000)
+        compose.onNodeWithText(imageTitle).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Exam task $run").performScrollTo().assertIsDisplayed()
+        signIn("second")
+        waitText("No upcoming assignments or exams.")
+        click("View tasks")
+        waitText("No assigned coursework yet.")
+        compose.onNodeWithText(imageTitle).assertDoesNotExist()
+        compose.onNodeWithText("Exam task $run").assertDoesNotExist()
+        println("PASS: selected-only PNG, system-panel replies, Home upper sections, and real Assignment/Exam Tasks; unselected student excluded")
     }
 
+    @Test fun studentRendersDeliveredImageInExpandedPanel() {
+        allowNotifications()
+        instrumentation.uiAutomation.serviceInfo = instrumentation.uiAutomation.serviceInfo.apply {
+            flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
+                android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        }
+        signIn("student")
+        click("View notifications")
+        waitText(imageTitle)
+        val inbox = receivedAnnouncement(imageTitle)
+        AnnouncementNotifications.cancelVisible(context)
+        context.getSharedPreferences("announcement_push_receipts", Context.MODE_PRIVATE).edit().remove("$student/${inbox.id}").commit()
+        AnnouncementNotifications.receive(context, student, inbox.id)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        await(25_000,"Big Picture enrichment") {
+            manager.activeNotifications.any { it.notification.extras.getString(Notification.EXTRA_TEMPLATE) == Notification.BigPictureStyle::class.java.name }
+        }
+        shell("input keyevent KEYCODE_HOME")
+        // Heads-up cards can expose actions while hiding Big Picture. Inspect the full shade instead.
+        SystemClock.sleep(6000)
+        shell("cmd statusbar expand-notifications")
+        val titleNode = requireSystemNode("Image in notification shade") { it.text?.toString() == imageTitle && notificationRow(it) != null }
+        val row = checkNotNull(notificationRow(titleNode))
+        findInTree(row) { it.contentDescription?.toString()?.startsWith("Expand") == true }?.let(::tap)
+        await(15_000,"Rendered magenta PNG fixture in expanded Android notification") {
+            val bitmap = instrumentation.uiAutomation.takeScreenshot() ?: return@await false
+            try {
+                var colored=0
+                for(y in 0 until bitmap.height step 4) for(x in 0 until bitmap.width step 4) {
+                    val pixel=bitmap.getPixel(x,y)
+                    if(Color.red(pixel)>210 && Color.blue(pixel)>210 && Color.green(pixel)<50) colored++
+                }
+                colored>1000
+            } finally { bitmap.recycle() }
+        }
+        screenshot("big-picture-rendered")
+        tap(requireSystemNode("Open image announcement") { it.text?.toString() == imageTitle && notificationRow(it) != null })
+        waitText(imageTitle)
+        compose.waitUntil(20_000) { compose.onAllNodes(hasContentDescription("Attached announcement image")).fetchSemanticsNodes().isNotEmpty() }
+    }
     @Test fun studentPostsDeliveredPlainAnnouncementForSystemPanel() {
         allowNotifications()
         signIn("student")
@@ -258,8 +330,10 @@ class ImageReplyHomeTest {
         RemoteInput.addResultsToIntent(arrayOf(input), same, Bundle().apply { putCharSequence(input.resultKey, body) })
         action.actionIntent.send(context, 0, same)
 
-        shell("cmd statusbar collapse")
-        notification.contentIntent.send()
+        // A user taps through SystemUI. Calling PendingIntent.send() from the background test
+        // process is intentionally blocked by Android 14 and does not simulate that gesture.
+        shell("cmd statusbar expand-notifications")
+        tap(requireSystemNode("Tap delivered announcement") { it.text?.toString() == title && notificationRow(it) != null })
         waitText(title)
         if (image) compose.waitUntil(20_000) {
             compose.onAllNodes(hasContentDescription("Attached announcement image")).fetchSemanticsNodes().isNotEmpty()
@@ -288,7 +362,7 @@ class ImageReplyHomeTest {
     }
 
     private fun selectOneStudent() {
-        click("Selected Students")
+        compose.onNodeWithText("Selected Students").assertExists()
         click("Deselect All")
         compose.onNodeWithTag("student-$student").performScrollTo().performClick().assertIsOn()
         compose.onNodeWithTag("student-$otherStudent").assertIsOff()
@@ -302,9 +376,15 @@ class ImageReplyHomeTest {
         }
     }
 
-    private fun announcement(title: String): DocumentSnapshot =
-        Tasks.await(userDocument(teacher).collection("announcements").whereEqualTo("title", title).get(Source.SERVER),
-            20, TimeUnit.SECONDS).documents.single()
+    private fun announcement(title: String): DocumentSnapshot {
+        var saved: DocumentSnapshot? = null
+        await(25_000, "Server acknowledgement of $title") {
+            saved = Tasks.await(userDocument(teacher).collection("announcements").whereEqualTo("title", title).get(Source.SERVER),
+                10, TimeUnit.SECONDS).documents.singleOrNull()
+            saved != null
+        }
+        return checkNotNull(saved)
+    }
 
     private fun chooseDocument(action: String, file: String) {
         val names = setOf(file, file.substringBeforeLast('.'))
@@ -331,13 +411,13 @@ class ImageReplyHomeTest {
     private fun mediaFile(name: String, color: Int): Uri {
         val uri = checkNotNull(context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+            put(MediaStore.MediaColumns.MIME_TYPE, if (name.endsWith(".png")) "image/png" else "image/jpeg")
             put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/StudyBuddyTest/")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }))
         checkNotNull(context.contentResolver.openOutputStream(uri)).use { output ->
             val bitmap = Bitmap.createBitmap(72, 48, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }
-            try { assertTrue(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, output)) }
+            try { assertTrue(bitmap.compress(if (name.endsWith(".png")) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 90, output)) }
             finally { bitmap.recycle() }
         }
         context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
@@ -349,7 +429,7 @@ class ImageReplyHomeTest {
     }
 
     private fun waitText(text: String, timeout: Long = 25_000) = compose.waitUntil(timeout) {
-        compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        runCatching { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }.getOrDefault(false)
     }
 
     private fun click(text: String) {

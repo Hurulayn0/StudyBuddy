@@ -24,7 +24,8 @@ service cloud.firestore {
           (data.linkKind == 'lesson' && data.targets.hasOnly(lessonMembers(teacher, data.linkId))) ||
           (data.linkKind == 'coursework' &&
             data.targets.hasOnly(courseworkAfter(teacher, data.linkId).students) &&
-            data.targets.hasOnly(lessonMembers(teacher, courseworkAfter(teacher, data.linkId).lessonId)))));
+            (courseworkAfter(teacher, data.linkId).get('standalone', false) == true ||
+              data.targets.hasOnly(lessonMembers(teacher, courseworkAfter(teacher, data.linkId).lessonId))))));
     }
     function enrolled(teacher) {
       let teacherProfile = get(/databases/$(database)/documents/users/$(teacher)).data;
@@ -76,11 +77,13 @@ service cloud.firestore {
       match /coursework/{id} {
         allow read: if hasRole(uid, 'teacher') || (enrolled(uid) &&
           request.auth.uid in resource.data.students &&
-          request.auth.uid in lessonMembers(uid, resource.data.lessonId));
+          (resource.data.get('standalone', false) == true || request.auth.uid in lessonMembers(uid, resource.data.lessonId)));
         allow create: if hasRole(uid, 'teacher') &&
-          request.resource.data.keys().hasOnly(['lessonId', 'title', 'body', 'type', 'due', 'students', 'createdAt']) &&
-          request.resource.data.lessonId is string &&
-          exists(/databases/$(database)/documents/users/$(uid)/lessons/$(request.resource.data.lessonId)) &&
+          request.resource.data.keys().hasOnly(['lessonId', 'title', 'body', 'type', 'due', 'students', 'createdAt', 'standalone', 'completionStatus']) &&
+          ((request.resource.data.get('standalone', false) == true && !('lessonId' in request.resource.data)) ||
+            (request.resource.data.get('standalone', false) == false && request.resource.data.lessonId is string &&
+              exists(/databases/$(database)/documents/users/$(uid)/lessons/$(request.resource.data.lessonId)))) &&
+          request.resource.data.get('completionStatus', 'assigned') == 'assigned' &&
           request.resource.data.type in ['assignment', 'exam'] &&
           request.resource.data.title is string && request.resource.data.title.size() > 0 &&
           request.resource.data.title.size() <= 120 &&
@@ -89,7 +92,7 @@ service cloud.firestore {
           request.resource.data.due is timestamp && request.resource.data.due > request.time &&
           request.resource.data.students is list && request.resource.data.students.size() > 0 &&
           request.resource.data.students.size() <= 200 &&
-          request.resource.data.students.hasOnly(lessonMembers(uid, request.resource.data.lessonId)) &&
+          (request.resource.data.get('standalone', false) == true || request.resource.data.students.hasOnly(lessonMembers(uid, request.resource.data.lessonId))) &&
           request.resource.data.students.hasOnly(directory(uid).keys()) &&
           request.resource.data.get('createdAt', request.time) == request.time;
         allow update: if hasRole(uid, 'teacher') &&
@@ -158,7 +161,7 @@ service cloud.firestore {
         function assignedCoursework() {
           let work = get(/databases/$(database)/documents/users/$(teacherUid)/coursework/$(courseworkId)).data;
           return enrolled(teacherUid) && uid in work.students
-            && uid in lessonMembers(teacherUid, work.lessonId);
+            && (work.get('standalone', false) == true || uid in lessonMembers(teacherUid, work.lessonId));
         }
         allow read: if hasRole(uid, 'student');
         allow create, update: if hasRole(uid, 'student') && assignedCoursework()

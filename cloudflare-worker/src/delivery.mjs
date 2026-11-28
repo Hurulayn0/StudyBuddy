@@ -68,6 +68,10 @@ async function work(db, candidate, teacherUid, id, accounts, send) {
     return reject(db, entry, "INVALID_ANNOUNCEMENT");
   }
 
+  if (data.imageJpeg != null && (typeof data.imageJpeg !== "string" || data.imageJpeg.length > 49152 ||
+      !new RegExp("^/9j/([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$").test(data.imageJpeg))) {
+    return reject(db, entry, "INVALID_IMAGE");
+  }
   let ids = data.recipientIds ?? data.targets;
   if (ids == null) {
     const roster = await db.query(teacher, "students", { select: mask("lessonAssignment"), limit: 1001 });
@@ -160,12 +164,13 @@ async function deliverPage(db, entry, teacher, uid, inboxId, cursor, accounts, s
   const directory = db.name("directories/students");
   const assignment = teacher + "/students/" + uid;
   const inbox = student + "/inbox/" + inboxId;
+  const discovery = student + "/teachers/" + lastId(teacher);
   const { linkKind, linkId } = entry.data;
   const linked = linkKind && teacher + `/${linkKind === "lesson" ? "lessons" : "coursework"}/${linkId}`;
   const { documents, transaction } = await db.read([
-    teacher, student, assignment, inbox, directory, ...(linked ? [linked] : []),
+    teacher, student, assignment, inbox, directory, discovery, ...(linked ? [linked] : []),
   ], {
-    start: true, mask: ["role", "students", "lessonId", fieldPath("members", uid)],
+    start: true, mask: ["role", "students", "lessonId", "standalone", fieldPath("members", uid)],
   });
   let committed = false;
   try {
@@ -188,7 +193,9 @@ async function deliverPage(db, entry, teacher, uid, inboxId, cursor, accounts, s
       allowed = Array.isArray(reference?.students) && reference.students.includes(uid);
       if (allowed && linkKind === "coursework") {
         const lessonId = reference.lessonId;
-        if (typeof lessonId !== "string" || !SAFE_ID.test(lessonId)) {
+        if (reference.standalone === true && lessonId == null) {
+          // Recipient and teacher enrollment were already checked above.
+        } else if (typeof lessonId !== "string" || !SAFE_ID.test(lessonId)) {
           allowed = false;
         } else {
           const lesson = teacher + "/lessons/" + lessonId;
@@ -199,6 +206,7 @@ async function deliverPage(db, entry, teacher, uid, inboxId, cursor, accounts, s
     }
     const result = { allowed, received: documents.has(inbox), outcomes: [], writes: [], invalidDevices: [] };
     if (!allowed) return result;
+    if (!documents.has(discovery)) result.writes.push(create(discovery, {}));
 
     const devices = await db.query(student, "devices", {
       select: mask("token"), orderBy: [ascending("__name__")],

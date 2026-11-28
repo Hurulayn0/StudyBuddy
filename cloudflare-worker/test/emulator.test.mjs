@@ -100,7 +100,7 @@ test("cloud queue against Firestore and Auth emulators with FCM transport mocked
     }
     await admin.doc(`users/${second}/devices/rotation`).set({ token: "unregistered" });
     await admin.doc(`users/${denied}/devices/private`).set({ token: "must-not-send" });
-    const imageJpeg = "A".repeat(49152);
+    const imageJpeg = "/9j/" + "A".repeat(49148);
     const immediate = await seed("now", { status: "queued", sentAt: new Date(now), targets: [student, second, denied], imageJpeg });
     const future = await seed("future", { status: "scheduled", scheduledFor: new Date(now + 600_000), targets: [second] });
     rotateTokenAfterFailure = true;
