@@ -41,12 +41,21 @@ class ImageReplyHomeTest {
     private val context get() = instrumentation.targetContext
     private val compose by lazy { createAndroidComposeRule<MainActivity>() }
     @get:Rule val scenario = optInComposeRule({ compose }) {
-        BuildConfig.USE_FIREBASE_EMULATORS && InstrumentationRegistry.getArguments().getString("imageReplyHome") == "true"
+        InstrumentationRegistry.getArguments().getString("imageReplyHome") == "true" &&
+            (BuildConfig.USE_FIREBASE_EMULATORS || InstrumentationRegistry.getArguments().getString("liveImageReply") == "true")
     }
 
-    private val teacher = "device_teacher"
-    private val student = "device_student"
-    private val otherStudent = "device_second_student"
+    private val liveConfig by lazy {
+        if (BuildConfig.USE_FIREBASE_EMULATORS) null else org.json.JSONObject(
+            File(checkNotNull(context.getExternalFilesDir("verification-private")), "image-reply-config.json").readText())
+            .also { config ->
+                for (role in listOf("teacher", "student", "second"))
+                    check(config.getJSONObject(role).getString("uid").matches(Regex("sbdual_[a-f0-9]{16}_(teacher|student|otherStudent)")))
+            }
+    }
+    private val teacher get() = liveConfig?.getJSONObject("teacher")?.getString("uid") ?: "device_teacher"
+    private val student get() = liveConfig?.getJSONObject("student")?.getString("uid") ?: "device_student"
+    private val otherStudent get() = liveConfig?.getJSONObject("second")?.getString("uid") ?: "device_second_student"
     private val imageTitle get() = "Picker announcement $run"
     private val plainTitle get() = "Plain announcement $run"
     private val run get() = checkNotNull(InstrumentationRegistry.getArguments().getString("replyRun"))
@@ -103,6 +112,7 @@ class ImageReplyHomeTest {
             click("Assignment")
             click("Exam")
             click("Assignment")
+            if (liveConfig != null) { click("Link a lesson, assignment or exam"); click("Lesson: Device verification course") }
             click("Send Now")
             val picture = announcement(imageTitle)
             assertEquals(listOf(student), picture.get("targets"))
@@ -114,7 +124,8 @@ class ImageReplyHomeTest {
             finally { jpeg.recycle() }
             val work = Tasks.await(userDocument(teacher).collection("coursework").document(picture.id).get(Source.SERVER), 15, TimeUnit.SECONDS)
             assertEquals(imageTitle, work.getString("title"))
-            assertEquals(true, work.getBoolean("standalone"))
+            if (liveConfig == null) assertEquals(true, work.getBoolean("standalone"))
+            else assertEquals("device_course", work.getString("lessonId"))
             assertEquals(listOf(student), work.get("students"))
             assertTrue(checkNotNull(work.getDate("due")).after(java.util.Date()))
             awaitTeacherReply(picture.id, imageReply)
@@ -124,6 +135,7 @@ class ImageReplyHomeTest {
             openComposer("Exam task $run")
             selectOneStudent()
             click("Exam")
+            if (liveConfig != null) { click("Link a lesson, assignment or exam"); click("Lesson: Device verification course") }
             click("Send Now")
             val exam = announcement("Exam task $run")
             assertTrue(Tasks.await(userDocument(teacher).collection("coursework").document(exam.id).get(Source.SERVER), 15, TimeUnit.SECONDS).exists())
@@ -148,6 +160,19 @@ class ImageReplyHomeTest {
             10, TimeUnit.SECONDS).size())
         click("Home")
         waitText("Sent 2")
+    }
+
+    @Test fun teacherContinuesPlainAndExamAfterImage() {
+        signIn("teacher")
+        waitText("Teacher Home")
+        sendPlainAndVerifyReply()
+        openComposer("Exam task $run")
+        selectOneStudent()
+        click("Exam")
+        click("Link a lesson, assignment or exam")
+        click("Lesson: Device verification course")
+        click("Send Now")
+        announcement("Exam task $run")
     }
 
     @Test fun teacherContinuesWithPlainAnnouncementAfterImageReply() {
@@ -176,7 +201,7 @@ class ImageReplyHomeTest {
         waitText("No announcements yet.")
         waitText("No upcoming assignments or exams.")
         signIn("student")
-        waitText("Hello, student-device!")
+        waitText("Hello, " + (liveConfig?.getJSONObject("student")?.getString("email")?.substringBefore('@') ?: "student-device") + "!")
         compose.waitUntil(25_000) { compose.onAllNodesWithText("Unread", substring = true).fetchSemanticsNodes().isNotEmpty() }
         waitText("Recent Notifications")
         waitText("Device assignment")
@@ -216,6 +241,24 @@ class ImageReplyHomeTest {
         compose.onNodeWithText(imageTitle).assertDoesNotExist()
         compose.onNodeWithText("Exam task $run").assertDoesNotExist()
         println("PASS: selected-only PNG, system-panel replies, Home upper sections, and real Assignment/Exam Tasks; unselected student excluded")
+    }
+
+    @Test fun studentRepliesToRealDeliveredImageAndPlain() {
+        check(!BuildConfig.USE_FIREBASE_EMULATORS)
+        allowNotifications()
+        instrumentation.uiAutomation.serviceInfo = instrumentation.uiAutomation.serviceInfo.apply {
+            flags = flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
+                android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        }
+        signIn("student")
+        waitText("View notifications")
+        click("View notifications")
+        receiveAndReply(imageTitle, imageReply, image = true)
+        receiveAndReply(plainTitle, plainReply, image = false)
+        click("Home")
+        click("View tasks")
+        waitText(imageTitle)
+        waitText("Exam task $run", 120_000)
     }
 
     @Test fun studentRendersDeliveredImageInExpandedPanel() {
@@ -441,7 +484,8 @@ class ImageReplyHomeTest {
     }
 
     private fun signIn(role: String) {
-        Tasks.await(FirebaseConnection.auth().signInWithEmailAndPassword("$role-device@example.test", "DeviceTest123!"),
+        val account = liveConfig?.getJSONObject(role)
+        Tasks.await(FirebaseConnection.auth().signInWithEmailAndPassword(account?.getString("email") ?: "$role-device@example.test", account?.getString("password") ?: "DeviceTest123!"),
             20, TimeUnit.SECONDS)
     }
 

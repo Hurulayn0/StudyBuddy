@@ -95,3 +95,6 @@ crashlytics-build.properties
 
 # Local manual-test files
 /tmp/
+
+# Local verification output
+/verification/

@@ -98,6 +98,8 @@ internal fun TeacherAnnouncementComposer(uid: String, onDraftSaved: () -> Unit) 
                 type = AnnouncementType.GENERAL
                 scheduledTimeMillis = null
                 imageJpeg = null
+                selectedLink = null
+                newDueMillis = System.currentTimeMillis() + 86_400_000L
                 selected.clear()
                 submissionId = collection.document().id
                 onDraftSaved()
