@@ -99,11 +99,13 @@ async function deliverAnnouncement(event) {
           teacherProfile.get("role") === "teacher" && assignment.exists &&
           (!members || Object.hasOwn(members, uid));
         if (allowed && followUp) {
-          const [reply, origin] = await tx.getAll(
+          const [reply, origin, original] = await tx.getAll(
             teacher.collection("announcementReplies").doc(replyTo),
-            student.collection("inbox").doc(`${teacherUid}_${threadId}`));
-          allowed = uid === after.get("targets")[0] && reply.get("studentUid") === uid &&
-            reply.get("announcementId") === threadId && origin.get("teacherUid") === teacherUid;
+            student.collection("inbox").doc(`${teacherUid}_${threadId}`),
+            teacher.collection("announcements").doc(threadId));
+          allowed = original.exists && uid === after.get("targets")[0] && reply.get("studentUid") === uid &&
+            reply.get("announcementId") === threadId && origin.get("teacherUid") === teacherUid &&
+            origin.get("threadId") == null;
         }
         if (allowed && linkKind) {
           let lessonId = linkId;

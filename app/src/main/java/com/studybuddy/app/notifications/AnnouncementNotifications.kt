@@ -21,7 +21,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.app.NotificationCompat
-import androidx.core.app.Person
 import com.studybuddy.app.R
 import com.studybuddy.app.school.CourseworkLink
 import com.studybuddy.app.school.courseworkLink
@@ -96,15 +95,11 @@ internal object AnnouncementNotifications {
                 context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
 
     @Synchronized
-    fun receive(context: Context, uid: String, id: String, conversation: Boolean = false) {
+    fun receive(context: Context, uid: String, id: String) {
         if (!authorized(uid, id) || !canNotify(context)) return
         val manager = context.getSystemService(NotificationManager::class.java)
         val channel = pushChannel(manager)
         if (manager.getNotificationChannel(channel).importance == NotificationManager.IMPORTANCE_NONE) return
-        if (conversation) {
-            runCatching { loadAcademicNotification(context, uid, id, conversation = true) }
-            return
-        }
         val prefs = context.getSharedPreferences("announcement_push_receipts", Context.MODE_PRIVATE)
         val key = "$uid/$id"
         val now = System.currentTimeMillis()
@@ -214,46 +209,6 @@ internal object AnnouncementNotifications {
         val active = activePush(context, uid, item.id) ?: return
         if (!authorized(uid, item.id) || !canNotify(context)) return
         show(context, uid, item.id, active.notification.channelId, item, coursework = coursework)
-    }
-
-    @Synchronized
-    fun showConversation(context: Context, uid: String, item: Announcement, history: AnnouncementConversation, silent: Boolean = false) {
-        val teacher = item.teacherUid ?: return
-        val thread = item.threadId ?: return
-        val sentAt = item.submittedAt?.time ?: return
-        if (!authorized(uid, item.id) || !canNotify(context)) return
-        val manager = context.getSystemService(NotificationManager::class.java)
-        val channel = pushChannel(manager)
-        if (manager.getNotificationChannel(channel).importance == NotificationManager.IMPORTANCE_NONE) return
-        val tag = "$PUSH:$uid:conversation:$teacher:$thread"
-        val active = manager.activeNotifications.firstOrNull { it.tag == tag && it.id == NOTIFICATION_ID }
-        val receipts = context.getSharedPreferences("announcement_conversation_receipts", Context.MODE_PRIVATE)
-        val current = receipts.getLong("$tag/time", 0L)
-        val currentId = receipts.getString("$tag/id", "").orEmpty()
-        if (silent) {
-            if (active == null || currentId != item.id) return
-        } else if (sentAt < current || (sentAt == current && item.id <= currentId)) return
-        val messages = history.messages.filter { !it.fromTeacher || it.time < sentAt ||
-            (it.time == sentAt && it.id <= item.id) }.takeLast(12)
-        val self = Person.Builder().setName(history.student).setKey(uid).build()
-        val sender = Person.Builder().setName(history.teacher).setKey(teacher).build()
-        val style = NotificationCompat.MessagingStyle(self).setConversationTitle(item.title).setGroupConversation(false)
-        messages.forEach { message ->
-            style.addMessage(message.body, message.time, if (message.fromTeacher) sender else self)
-        }
-        val builder = NotificationCompat.Builder(context, channel)
-            .setSmallIcon(R.drawable.ic_notification_book)
-            .setContentTitle(item.title).setContentText(item.body)
-            .setWhen(sentAt).setShowWhen(true)
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE).setStyle(style)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setAutoCancel(true)
-            .setContentIntent(openIntent(context, uid, item.id))
-            .setOnlyAlertOnce(silent)
-            .addAction(academicAction(context, ACADEMIC_REPLY, "Reply", uid, item.id))
-        manager.notify(tag, NOTIFICATION_ID, builder.build())
-        if (!silent) receipts.edit().putLong("$tag/time", sentAt).putString("$tag/id", item.id).apply()
-        manager.cancel("$PUSH:$uid:${item.id}", NOTIFICATION_ID)
-        StudentNotificationGroup.refresh(context, uid)
     }
 
     @Synchronized

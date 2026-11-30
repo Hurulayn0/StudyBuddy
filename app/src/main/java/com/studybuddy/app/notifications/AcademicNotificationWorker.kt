@@ -34,8 +34,8 @@ internal const val ACADEMIC_REMIND = "com.studybuddy.app.REMIND_COURSEWORK"
 internal const val ACADEMIC_DONE = "com.studybuddy.app.COMPLETE_COURSEWORK"
 private const val REPLY_INPUT = "announcement_reply"
 private const val ENRICH = "load_announcement"
-private const val CONVERSATION = "load_announcement_conversation"
 private val recordId = Regex("[A-Za-z0-9_-]{1,150}")
+private val replyPathId = Regex("[A-Za-z0-9_-]{1,128}")
 private val requestIdPattern = Regex("[a-f0-9-]{36}")
 
 internal fun academicAction(context: Context, action: String, label: String, uid: String, inboxId: String): NotificationCompat.Action {
@@ -81,8 +81,8 @@ class AcademicNotificationReceiver : BroadcastReceiver() {
     }
 }
 
-internal fun loadAcademicNotification(context: Context, uid: String, inboxId: String, conversation: Boolean = false) {
-    enqueueAcademicWork(context, if (conversation) CONVERSATION else ENRICH, uid, inboxId)
+internal fun loadAcademicNotification(context: Context, uid: String, inboxId: String) {
+    enqueueAcademicWork(context, ENRICH, uid, inboxId)
 }
 
 private fun enqueueAcademicWork(
@@ -99,9 +99,10 @@ private fun enqueueAcademicWork(
 internal enum class ReplySubmission { SAVED, ALREADY_REPLIED, INVALID }
 
 internal fun submitAnnouncementReply(uid: String, item: Announcement, requestId: String, body: String): com.google.android.gms.tasks.Task<ReplySubmission> {
-    val teacher = item.teacherUid
-    val originalId = item.originalAnnouncementId()
-    if (teacher == null || originalId == null || !recordId.matches(teacher) || !recordId.matches(originalId) ||
+    val teacher = item.teacherUid?.takeIf(replyPathId::matches) ?: return Tasks.forResult(ReplySubmission.INVALID)
+    // Older inbox records can still refer to the original announcement through threadId.
+    val originalId = item.threadId ?: item.id.removePrefix("${teacher}_").takeIf { it != item.id }
+    if (originalId == null || !replyPathId.matches(originalId) ||
         !requestIdPattern.matches(requestId) || body.isBlank() || body.length > 500 ||
         FirebaseConnection.auth().currentUser?.uid != uid) return Tasks.forResult(ReplySubmission.INVALID)
     val reference = userDocument(teacher).collection("announcementReplies").document("$uid~$originalId~$requestId")
@@ -122,6 +123,7 @@ class AcademicNotificationWorker(context: Context, params: WorkerParameters) : W
         val uid = inputData.getString("uid") ?: return Result.failure()
         val inboxId = inputData.getString("inbox") ?: return Result.failure()
         val action = inputData.getString("action") ?: return Result.failure()
+        if (action !in setOf(ENRICH, ACADEMIC_REPLY, ACADEMIC_REMIND, ACADEMIC_DONE)) return Result.failure()
         val context = applicationContext
         if (!recordId.matches(uid) || !recordId.matches(inboxId) || !FirebaseConnection.initialize(context)) return Result.failure()
         if (action == ENRICH && !AnnouncementNotifications.hasActivePush(context, uid, inboxId)) return Result.success()
@@ -135,20 +137,15 @@ class AcademicNotificationWorker(context: Context, params: WorkerParameters) : W
             val item = record.toAnnouncement() ?: return Result.failure()
             if (FirebaseConnection.auth().currentUser?.uid != uid) return Result.failure()
             when (action) {
-                ENRICH, CONVERSATION -> {
-                    if (item.threadId != null) {
-                        val history = Tasks.await(loadAnnouncementConversation(uid, item), 15, TimeUnit.SECONDS)
-                        AnnouncementNotifications.showConversation(context, uid, item, history)
-                    } else if (action == ENRICH) {
-                        val work = try {
-                            Tasks.await(loadNotificationCoursework(item), 8, TimeUnit.SECONDS)
-                        } catch (_: ExecutionException) {
-                            null
-                        } catch (_: TimeoutException) {
-                            null
-                        }
-                        AnnouncementNotifications.enrichPush(context, uid, item, work)
+                ENRICH -> {
+                    val work = try {
+                        Tasks.await(loadNotificationCoursework(item), 8, TimeUnit.SECONDS)
+                    } catch (_: ExecutionException) {
+                        null
+                    } catch (_: TimeoutException) {
+                        null
                     }
+                    AnnouncementNotifications.enrichPush(context, uid, item, work)
                 }
                 ACADEMIC_REPLY -> {
                     val body = inputData.getString("body").orEmpty().trim()
@@ -161,16 +158,6 @@ class AcademicNotificationWorker(context: Context, params: WorkerParameters) : W
                     }
                     AnnouncementNotifications.actionFeedback(context, uid, inboxId, message)
                     if (result == ReplySubmission.INVALID) return Result.failure()
-                    if (result == ReplySubmission.SAVED && item.threadId != null) {
-                        try {
-                            val history = Tasks.await(loadAnnouncementConversation(uid, item), 15, TimeUnit.SECONDS)
-                            AnnouncementNotifications.showConversation(context, uid, item, history, silent = true)
-                        } catch (_: ExecutionException) {
-                            // The reply is already saved when its optional notification refresh fails.
-                        } catch (_: TimeoutException) {
-                            // Leave the current notification visible and keep the saved reply.
-                        }
-                    }
                 }
                 ACADEMIC_REMIND, ACADEMIC_DONE -> {
                     val task = item.courseworkLink() ?: return Result.failure()
@@ -214,7 +201,7 @@ class AcademicNotificationWorker(context: Context, params: WorkerParameters) : W
 
     private fun handleFailure(action: String, uid: String, inboxId: String, permanent: Boolean): Result {
         if (!permanent && runAttemptCount < 4) return Result.retry()
-        if (action != ENRICH && action != CONVERSATION) AnnouncementNotifications.actionFeedback(applicationContext, uid, inboxId, "Couldn't finish this action. Open StudyBuddy to try again.")
+        if (action != ENRICH) AnnouncementNotifications.actionFeedback(applicationContext, uid, inboxId, "Couldn't finish this action. Open StudyBuddy to try again.")
         return Result.failure()
     }
 }

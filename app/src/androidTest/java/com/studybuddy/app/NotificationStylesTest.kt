@@ -15,7 +15,6 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.core.app.NotificationCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.firestore.Source
@@ -41,9 +40,9 @@ class NotificationStylesTest {
     private val teacher = "device_teacher"
     private val student = "device_student"
     private val original get() = "Course discussion $run"
+    private val originalBody = "Please review the reading before our next class."
     private val firstReply = "Could you confirm which chapter to read?"
-    private val followUp = "Please read chapter four before class."
-    private val secondReply = "Thanks, I will read chapter four."
+    private val secondReply = "I will bring my reading notes to class."
     private val assignment get() = "Research outline $run"
     private val exam get() = "Database systems exam $run"
     private val lesson get() = "Database systems $run"
@@ -53,33 +52,33 @@ class NotificationStylesTest {
         BuildConfig.USE_FIREBASE_EMULATORS && mode in setOf("teacher", "student")
     }
 
-    @Test fun teacherCreatesCourseworkAndRepliesFromStudentReplies() {
+    @Test fun teacherReadsStudentRepliesAndCreatesCoursework() {
         assumeTrue(BuildConfig.USE_FIREBASE_EMULATORS && mode == "teacher")
         signIn("teacher")
         waitText("Teacher Home")
         val queue = userDocument(teacher).collection("announcements")
         val source = queue.document()
-        save(source.id, original, "Please review the reading before our next class.", "general")
+        save(source.id, original, originalBody, "general")
         click("Notification history")
         waitText("Student replies")
         val replies = userDocument(teacher).collection("announcementReplies").whereEqualTo("announcementId", source.id)
-        val initial = awaitValue("student reply for $run", 120_000) {
-            get(replies.get(Source.SERVER)).documents.singleOrNull()
-        }
-        waitText(firstReply)
-        assertEquals(student, initial.getString("studentUid"))
-        assertNotNull(initial.getDate("createdAt"))
-        val followUpTag = "follow-up-${initial.id}"
-        compose.waitUntil(20_000) { compose.onAllNodesWithTag(followUpTag).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag(followUpTag).performScrollTo().performClick()
-        compose.onNodeWithText("Message").performTextInput(followUp)
-        click("Send reply")
-        waitText("Reply queued for delivery. Push delivery has not been confirmed.")
-        val responses = awaitValue("second student reply for $run", 120_000) {
+        val responses = awaitValue("notification panel and in-app student replies for $run", 120_000) {
             get(replies.get(Source.SERVER)).documents.takeIf { it.size == 2 }
         }
         assertEquals(setOf(firstReply, secondReply), responses.map { it.getString("body") }.toSet())
+        val dates = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+        responses.forEach { response ->
+            assertEquals(student, response.getString("studentUid"))
+            assertEquals(source.id, response.getString("announcementId"))
+            waitText(dates.format(checkNotNull(response.getDate("createdAt"))))
+        }
+        waitText(firstReply)
         waitText(secondReply)
+        waitText("Local student")
+        waitText(original)
+        waitText("Notification History")
+        compose.onNodeWithText("Reply to student").assertDoesNotExist()
+        compose.onNodeWithText("Send reply").assertDoesNotExist()
 
         val course = userDocument(teacher).collection("lessons").document()
         val now = System.currentTimeMillis()
@@ -90,7 +89,7 @@ class NotificationStylesTest {
             scheduled = Date(System.currentTimeMillis() + 20_000))
     }
 
-    @Test fun studentRendersThreeStylesFromDeliveredRecords() {
+    @Test fun studentRepliesAndKeepsAnnouncementStyles() {
         assumeTrue(BuildConfig.USE_FIREBASE_EMULATORS && mode == "student")
         // Integration reruns can reuse only records actually delivered by a previous teacher run.
         val replay = InstrumentationRegistry.getArguments().getString("replayStyles") == "true"
@@ -101,13 +100,7 @@ class NotificationStylesTest {
         signIn("student")
         AnnouncementNotifications.cancelVisible(context)
         val originalInbox = inbox(original)
-        val threadId = originalInbox.id.removePrefix("${teacher}_")
-        if (replay) {
-            resetReceipt(originalInbox.id)
-            val key = "teacher_announcements:$student:conversation:$teacher:$threadId"
-            context.getSharedPreferences("announcement_conversation_receipts", 0).edit()
-                .remove("$key/time").remove("$key/id").commit()
-        }
+        if (replay) resetReceipt(originalInbox.id)
         // Calls the application's data-message handler with the same data shape as FCM.
         // Firebase is local and this transport is simulated.
         receive(originalInbox.id)
@@ -118,49 +111,26 @@ class NotificationStylesTest {
             reply(regular, firstReply)
         }
         regular.contentIntent.send()
-        waitText("Conversation")
-        waitText(firstReply)
-        waitText("Local student (you)")
-        assertEquals(1, compose.onAllNodesWithText(firstReply).fetchSemanticsNodes().size)
-        assertEquals(1, compose.onAllNodesWithText("Please review the reading before our next class.")
-            .fetchSemanticsNodes().size)
+        waitText(original)
+        waitText(originalBody)
+        waitText("General announcement")
+        waitText("Remind me")
+        waitText("Reply to teacher")
+        compose.onNodeWithText("Conversation").assertDoesNotExist()
+        compose.onNodeWithText("Couldn't load your replies.").assertDoesNotExist()
+        compose.onNodeWithText("Retry replies").assertDoesNotExist()
+        if (!replay) {
+            click("Reply to teacher")
+            compose.onNodeWithText("Message").performTextInput(secondReply)
+            click("Send reply")
+            waitText("Reply sent.")
+        }
         manager.cancel("teacher_announcements:$student:${originalInbox.id}", 9500)
         StudentNotificationGroup.refresh(context, student)
-
-        val conversation = awaitValue("delivered teacher follow-up", 100_000) {
-            get(userDocument(student).collection("inbox").whereEqualTo("body", followUp).get(Source.SERVER))
-                .documents.firstOrNull { it.getString("threadId") == threadId }
-        }
-        waitText(followUp)
-        assertEquals(1, compose.onAllNodesWithText(followUp).fetchSemanticsNodes().size)
-        receive(conversation.id, conversation = true)
-        val thread = awaitValue("MessagingStyle") {
-            manager.activeNotifications.singleOrNull {
-                it.notification.extras.getString(Notification.EXTRA_TEMPLATE) == Notification.MessagingStyle::class.java.name
-            }
-        }
-        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(thread.notification)!!
-        assertEquals("Local student", style.user.name.toString())
-        val initialMessages = listOf(originalInbox.getString("body"), firstReply, followUp)
-        val initialSenders = listOf("Local teacher", "Local student", "Local teacher")
-        assertEquals(if (replay) initialMessages + secondReply else initialMessages, style.messages.map { it.text.toString() })
-        assertEquals(if (replay) initialSenders + "Local student" else initialSenders, style.messages.map { it.person?.name.toString() })
-        assertEquals(originalInbox.getDate("sentAt")!!.time, style.messages.first().timestamp)
-        assertEquals(conversation.getDate("sentAt")!!.time, style.messages[2].timestamp)
-        assertTrue(style.messages.zipWithNext().all { (a, b) -> a.timestamp <= b.timestamp })
-        receive(conversation.id, conversation = true)
-        captureExpanded(followUp, firstReply, "messaging-style")
-        thread.notification.contentIntent.send()
-        waitText("Conversation")
-        waitText(firstReply)
         StudySessionService.request(context, "start")
         awaitValue("study timer") { manager.activeNotifications.singleOrNull { it.id == 8100 } }
-        if (!replay) reply(thread.notification, secondReply)
-        waitText(secondReply)
-        assertEquals(1, compose.onAllNodesWithText(secondReply).fetchSemanticsNodes().size)
 
         try {
-            // The real original announcement is still a separate event from the conversation.
             resetReceipt(originalInbox.id)
             receive(originalInbox.id)
             val restored = awaitNotice(originalInbox.id, Notification.BigTextStyle::class.java)
@@ -299,7 +269,7 @@ class NotificationStylesTest {
     private fun signIn(role: String) {
         check(FirebaseConnection.initialize(context))
         get(FirebaseConnection.auth().signInWithEmailAndPassword("$role-device@example.test", "DeviceTest123!"))
-        shell("am start -W -n ${context.packageName}/.MainActivity")
+        shell("am start -W -n ${context.packageName}/${MainActivity::class.java.name}")
     }
 
     private fun inbox(title: String) = awaitValue("delivered $title", 100_000) {
@@ -307,9 +277,8 @@ class NotificationStylesTest {
             .documents.singleOrNull { it.getString("threadId") == null }
     }
 
-    private fun receive(id: String, conversation: Boolean = false) = receiveTeacherAnnouncement(
-        context, mapOf("type" to "teacher_announcement", "recipientUid" to student,
-            "announcementId" to id, "conversation" to conversation.toString()),
+    private fun receive(id: String) = receiveTeacherAnnouncement(
+        context, mapOf("type" to "teacher_announcement", "recipientUid" to student, "announcementId" to id),
     )
 
     private fun resetReceipt(id: String) {
@@ -363,7 +332,9 @@ class NotificationStylesTest {
             if (findIn(row) { it.text?.toString() == "Reply" && it.isVisibleToUser } == null) {
                 expansionToggle(row)?.let(::tap)
             }
-            val action = awaitValue("Reply in SystemUI") { findNode { it.text?.toString() == "Reply" } }
+            val action = awaitValue("Reply in SystemUI") {
+                findIn(findRow(title)) { it.text?.toString() == "Reply" && it.isVisibleToUser }
+            }
             tap(action)
             val editor = awaitValue("inline reply editor") {
                 findNode { it.viewIdResourceName?.endsWith(":id/remote_input_text") == true }
@@ -372,25 +343,6 @@ class NotificationStylesTest {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, body)
             }))
             tap(awaitValue("inline reply send") { findNode { it.viewIdResourceName?.endsWith(":id/remote_input_send") == true } })
-        } finally {
-            shell("cmd statusbar collapse")
-        }
-    }
-
-    private fun captureExpanded(title: String, expandedText: String, name: String) {
-        openShade()
-        try {
-            val row = findRow(title)
-            if (findNode { it.text?.toString()?.contains(expandedText) == true && it.isVisibleToUser } == null) {
-                expandRow(row)
-            }
-            try {
-                awaitValue("expanded $expandedText") { findNode { it.text?.toString()?.contains(expandedText) == true && it.isVisibleToUser } }
-            } catch (failure: IllegalStateException) {
-                screenshot("$name-diagnostic")
-                throw failure
-            }
-            screenshot(name)
         } finally {
             shell("cmd statusbar collapse")
         }

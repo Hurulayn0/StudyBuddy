@@ -201,10 +201,14 @@ async function deliverPage(db, entry, teacher, uid, inboxId, cursor, accounts, s
       if (valid) {
         const replyName = teacher + "/announcementReplies/" + replyTo;
         const originName = student + "/inbox/" + lastId(teacher) + "_" + threadId;
-        const refs = (await db.read([replyName, originName], { transaction, mask: ["announcementId", "studentUid", "teacherUid"] })).documents;
+        const originalName = teacher + "/announcements/" + threadId;
+        const refs = (await db.read([replyName, originName, originalName], {
+          transaction, mask: ["announcementId", "studentUid", "teacherUid", "threadId"],
+        })).documents;
         const reply = refs.get(replyName)?.data;
-        allowed = reply?.studentUid === uid && reply.announcementId === threadId &&
-          refs.get(originName)?.data.teacherUid === lastId(teacher);
+        const origin = refs.get(originName)?.data;
+        allowed = refs.has(originalName) && reply?.studentUid === uid && reply.announcementId === threadId &&
+          origin?.teacherUid === lastId(teacher) && origin.threadId == null;
       }
     }
     if (allowed && linked) {

@@ -77,6 +77,10 @@ async function main() {
   await commit(otherStudentToken, reply, 403);
   await commit(studentToken, reply, 200);
   await commit(studentToken, reply, 403);
+  const modifiedReply = { ...reply, update: {
+    ...reply.update, fields: { ...reply.update.fields, body: string('Changed after sending') },
+  } };
+  await commit(studentToken, modifiedReply, 403);
   await commit(studentToken, { delete: `${documents}/${replyPath}` }, 403);
   await request(otherTeacherToken, `/${replyPath}`, 403);
   await request(otherStudentToken, `/${replyPath}`, 403);
@@ -97,6 +101,9 @@ async function main() {
   const otherStudent = `otherStudent${suffix}`;
   const own = await request(studentToken, `/users/${teacher}:runQuery`, 200, history(student));
   assert.equal(own.filter(row => row.document).length, 1);
+  const screenQuery = { structuredQuery: { from: query.structuredQuery.from, where: history(student).structuredQuery.where } };
+  assert.equal((await request(studentToken, `/users/${teacher}:runQuery`, 200, screenQuery))
+    .filter(row => row.document).length, 1);
   await request(otherStudentToken, `/users/${teacher}:runQuery`, 403, history(student));
   await request(studentToken, `/users/${teacher}:runQuery`, 403, history(otherStudent));
 
@@ -117,7 +124,14 @@ async function main() {
   const rootReceipt = db.doc(`users/${student}/inbox/${teacher}_${announcementId}`);
   await rootReceipt.delete();
   await commit(teacherToken, followUp([student]), 403);
+  await rootReceipt.set({ teacherUid: teacher, threadId: 'unrelatedParent' });
+  await commit(teacherToken, followUp([student]), 403);
   await rootReceipt.set({ teacherUid: teacher });
+  const original = db.doc(announcement);
+  const originalData = (await original.get()).data();
+  await original.delete();
+  await commit(teacherToken, followUp([student]), 403);
+  await original.create(originalData);
   await commit(teacherToken, followUp([student]), 200);
   await db.doc(`users/${teacher}/announcements/FollowUp123456789012`).update({ status: 'delivered' });
   console.log('PASS: own conversation history, participant-bound teacher follow-up and denial of forged replies and audiences.');

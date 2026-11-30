@@ -12,9 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
-import com.google.firebase.firestore.DocumentSnapshot
 import com.studybuddy.app.AccountRole
 import com.studybuddy.app.rememberAccountSession
 import com.studybuddy.app.school.CourseworkLink
@@ -52,15 +50,8 @@ class PushInboxActivity : ComponentActivity() {
                                 LinkedRecord(selected)
                                 val reminderId = selected.courseworkLink()?.reminderId ?: selected.id
                                 val activeReminder = rememberActiveAnnouncementReminder(uid, selected.id, reminderId)
-                                val hasConversation = selected.originalAnnouncementId() != null
-                                AnnouncementCard(selected, showBody = !hasConversation) {
+                                AnnouncementCard(selected) {
                                     selected.imageJpeg?.let { AnnouncementImage(it) }
-                                    if (hasConversation) {
-                                        val account = session.user
-                                        val studentName = account?.displayName?.takeIf(String::isNotBlank)
-                                            ?: account?.email?.substringBefore('@') ?: "Student"
-                                        ConversationHistory(uid, selected, items, studentName)
-                                    }
                                     if (selected.teacherUid != null) AnnouncementReplyButton(uid, selected)
                                     TextButton(onClick = { reminder = true }) {
                                         Text(if (activeReminder > 0) "Edit reminder" else "Remind me")
@@ -88,47 +79,6 @@ class PushInboxActivity : ComponentActivity() {
             .putExtra("uid", uid).putExtra("announcement_id", id)
         fun openCoursework(context: Context, uid: String, link: CourseworkLink) = Intent(context, PushInboxActivity::class.java)
             .putExtra("uid", uid).putExtra("coursework_teacher", link.teacherUid).putExtra("coursework_id", link.id)
-    }
-}
-
-@Composable
-private fun ConversationHistory(uid: String, item: Announcement, inbox: List<Announcement>, studentName: String) {
-    val teacher = item.teacherUid ?: return
-    val thread = item.originalAnnouncementId() ?: return
-    var replies by remember(uid, teacher, thread) { mutableStateOf<List<DocumentSnapshot>?>(null) }
-    var failed by remember(uid, teacher, thread) { mutableStateOf(false) }
-    DisposableEffect(uid, teacher, thread) {
-        val listener = ownAnnouncementReplies(uid, teacher, thread).addSnapshotListener { snapshot, error ->
-            failed = error != null
-            if (snapshot != null) replies = snapshot.documents
-        }
-        onDispose { listener.remove() }
-    }
-    val conversation = conversationHistory(item, inbox, replies.orEmpty(), studentName)
-    val format = remember { java.text.DateFormat.getDateTimeInstance() }
-    Text("Conversation", style = MaterialTheme.typography.titleMedium)
-    if (failed) Text("Couldn't load your replies.")
-    else if (replies == null) Text("Loading replies…")
-    conversation.messages.forEach { message ->
-        key(message.fromTeacher, message.id) {
-            val scheme = MaterialTheme.colorScheme
-            Column(Modifier.fillMaxWidth()) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(0.88f)
-                        .align(if (message.fromTeacher) Alignment.Start else Alignment.End),
-                    shape = MaterialTheme.shapes.medium,
-                    color = if (message.fromTeacher) scheme.surface else scheme.primaryContainer,
-                    contentColor = if (message.fromTeacher) scheme.onSurface else scheme.onPrimaryContainer,
-                ) {
-                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(if (message.fromTeacher) conversation.teacher else "${conversation.student} (you)",
-                            style = MaterialTheme.typography.labelMedium)
-                        Text(message.body)
-                        Text(format.format(java.util.Date(message.time)), style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        }
     }
 }
 

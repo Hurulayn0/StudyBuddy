@@ -134,7 +134,8 @@ service cloud.firestore {
         function hasReceivedAnnouncement() {
           let noticeId = request.resource.data.announcementId;
           let inboxId = uid + '_' + noticeId;
-          return get(/databases/$(database)/documents/users/$(request.auth.uid)/inbox/$(inboxId)).data.teacherUid == uid
+          let received = get(/databases/$(database)/documents/users/$(request.auth.uid)/inbox/$(inboxId)).data;
+          return received.teacherUid == uid && received.get('threadId', null) == null
             && get(/databases/$(database)/documents/users/$(uid)).data.role == 'teacher'
             && exists(/databases/$(database)/documents/users/$(uid)/announcements/$(noticeId));
         }
@@ -176,7 +177,8 @@ service cloud.firestore {
           let reply = get(/databases/$(database)/documents/users/$(uid)/announcementReplies/$(data.replyTo)).data;
           let received = get(/databases/$(database)/documents/users/$(reply.studentUid)/inbox/$(uid + '_' + data.threadId)).data;
           return data.targets == [reply.studentUid] && data.threadId == reply.announcementId
-            && received.teacherUid == uid
+            && received.teacherUid == uid && received.get('threadId', null) == null
+            && exists(/databases/$(database)/documents/users/$(uid)/announcements/$(data.threadId))
             && get(/databases/$(database)/documents/users/$(reply.studentUid)).data.role == 'student'
             && exists(/databases/$(database)/documents/users/$(uid)/students/$(reply.studentUid))
             && data.type == 'general' && data.body.size() <= 500 && data.status == 'queued'

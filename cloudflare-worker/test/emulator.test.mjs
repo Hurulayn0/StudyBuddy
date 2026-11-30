@@ -182,6 +182,15 @@ test("cloud queue against Firestore and Auth emulators with FCM transport mocked
     assert.deepEqual(sends.slice(beforeFollowUp).map(message => message.data), [{
       type: "teacher_announcement", recipientUid: second, announcementId: `${teacher}_${followUp}`, conversation: "true",
     }]);
+    await poll();
+    assert.equal(sends.length, beforeFollowUp + 1);
+    await queue.doc(future).delete();
+    const deletedRootFollowUp = await seed("gone", { status: "queued", sentAt: new Date(), targets: [second],
+      threadId: future, replyTo });
+    await poll();
+    assert.equal((await result(deletedRootFollowUp)).recipientCount, 0);
+    assert.equal((await inbox(second, deletedRootFollowUp).get()).exists, false);
+    assert.equal(sends.length, beforeFollowUp + 1);
 
     const crashed = await seed("crash", { status: "queued", sentAt: new Date(), targets: [second] });
     failFinalCommit = true;
