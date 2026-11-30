@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">StudyBuddy</string>
+    <plurals name="student_notification_count">
+        <item quantity="one">%d New Notification</item>
+        <item quantity="other">%d New Notifications</item>
+    </plurals>
 </resources>

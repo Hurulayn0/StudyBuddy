@@ -11,6 +11,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
@@ -21,7 +22,7 @@ import java.util.Date
 import java.util.UUID
 
 @Composable
-internal fun AnnouncementReplyButton(uid: String, announcement: Announcement) {
+internal fun AnnouncementReplyButton(uid: String, announcement: Announcement, onSent: () -> Unit = {}) {
     var requestId by rememberSaveable(uid, announcement.id) { mutableStateOf<String?>(null) }
     var text by rememberSaveable(uid, announcement.id) { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
@@ -49,6 +50,7 @@ internal fun AnnouncementReplyButton(uid: String, announcement: Announcement) {
                         if (result.isSuccessful && result.result == ReplySubmission.SAVED) {
                             requestId = null
                             sent = true
+                            onSent()
                         } else {
                             val code = (result.exception as? FirebaseFirestoreException)?.code
                             error = when (code) {
@@ -67,6 +69,51 @@ internal fun AnnouncementReplyButton(uid: String, announcement: Announcement) {
 }
 
 private data class StudentReply(val id: String, val studentUid: String, val announcementId: String, val body: String, val createdAt: Date?)
+
+@Composable
+private fun TeacherFollowUpButton(uid: String, reply: StudentReply, title: String) {
+    var id by rememberSaveable(reply.id) { mutableStateOf<String?>(null) }
+    var body by rememberSaveable(reply.id) { mutableStateOf("") }
+    var queued by rememberSaveable(reply.id) { mutableStateOf(false) }
+    var sending by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    TextButton(modifier = Modifier.testTag("follow-up-${reply.id}"), onClick = {
+        id = userDocument(uid).collection("announcements").document().id
+        body = ""
+        queued = false
+        failed = false
+    }) { Text("Reply to student") }
+    if (queued) Text("Reply queued for delivery.")
+    id?.let { request ->
+        AlertDialog(
+            onDismissRequest = { if (!sending) id = null },
+            title = { Text("Reply to student") },
+            text = {
+                Column {
+                    OutlinedTextField(body, { body = it.take(500) }, Modifier.fillMaxWidth(),
+                        label = { Text("Message") }, enabled = !sending)
+                    if (failed) Text("Couldn't queue this reply. Check the student's access and try again.",
+                        color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = body.isNotBlank() && !sending, onClick = {
+                    sending = true
+                    failed = false
+                    queueTeacherFollowUp(uid, request, reply.id, reply.studentUid, reply.announcementId, title, body.trim())
+                        .addOnCompleteListener { result ->
+                            sending = false
+                            if (result.isSuccessful && result.result) {
+                                queued = true
+                                id = null
+                            } else failed = true
+                        }
+                }) { Text(if (sending) "Sending…" else "Send reply") }
+            },
+            dismissButton = { TextButton(enabled = !sending, onClick = { id = null }) { Text("Cancel") } },
+        )
+    }
+}
 
 @Composable
 internal fun TeacherAnnouncementReplies(uid: String, announcements: List<Announcement>) {
@@ -119,6 +166,7 @@ internal fun TeacherAnnouncementReplies(uid: String, announcements: List<Announc
                 Text(names[reply.studentUid] ?: "Student profile unavailable", style = MaterialTheme.typography.labelMedium)
                 Text(reply.body)
                 reply.createdAt?.let { Text(dateFormat.format(it), style = MaterialTheme.typography.bodySmall) }
+                titles[reply.announcementId]?.let { TeacherFollowUpButton(uid, reply, it) }
             }
         } }
     }

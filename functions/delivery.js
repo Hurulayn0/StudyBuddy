@@ -2,10 +2,13 @@ const { createHash } = require("node:crypto");
 const { getApps, initializeApp } = require("firebase-admin/app");
 const { FieldValue, getFirestore } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
+const { getAuth } = require("firebase-admin/auth");
 if (!getApps().length) initializeApp();
 const db = getFirestore();
 let messaging;
+let accounts;
 function setMessaging(value) { messaging = value; }
+function setAccounts(value) { accounts = value; }
 async function deliverAnnouncement(event) {
   const { before, after } = event.data;
   if (!after.exists || after.get("status") !== "queued" || before.get("status") === "queued") return;
@@ -19,6 +22,24 @@ async function deliverAnnouncement(event) {
   const inboxId = `${teacherUid}_${announcementId}`;
   const linkKind = after.get("linkKind");
   const linkId = after.get("linkId");
+  const threadId = after.get("threadId");
+  const replyTo = after.get("replyTo");
+  const followUp = threadId != null || replyTo != null;
+  if (followUp && (typeof threadId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(threadId) ||
+      typeof replyTo !== "string" || !/^[A-Za-z0-9_-]{1,128}~[A-Za-z0-9_-]{1,128}~[a-f0-9-]{36}$/.test(replyTo) ||
+      after.get("targets")?.length !== 1 || linkKind || linkId || image != null ||
+      after.get("type") !== "general" || typeof after.get("body") !== "string" || after.get("body").length > 500)) {
+    await after.ref.update({ status: "rejected", retryable: false });
+    return;
+  }
+  let teacherName;
+  if (followUp) {
+    try {
+      teacherName = (await (accounts || getAuth()).getUser(teacherUid)).displayName;
+    } catch (error) {
+      if (error.code !== "auth/user-not-found") throw error;
+    }
+  }
   const recipients = await db.runTransaction(async (tx) => {
     const current = await tx.get(after.ref);
     if (current.get("status") !== "queued") return null;
@@ -77,6 +98,13 @@ async function deliverAnnouncement(event) {
         let allowed = profile.get("role") === "student" &&
           teacherProfile.get("role") === "teacher" && assignment.exists &&
           (!members || Object.hasOwn(members, uid));
+        if (allowed && followUp) {
+          const [reply, origin] = await tx.getAll(
+            teacher.collection("announcementReplies").doc(replyTo),
+            student.collection("inbox").doc(`${teacherUid}_${threadId}`));
+          allowed = uid === after.get("targets")[0] && reply.get("studentUid") === uid &&
+            reply.get("announcementId") === threadId && origin.get("teacherUid") === teacherUid;
+        }
         if (allowed && linkKind) {
           let lessonId = linkId;
           let standalone = false;
@@ -101,6 +129,8 @@ async function deliverAnnouncement(event) {
             type: after.get("type") ?? "general",
             sentAt: after.get("sentAt"),
             teacherUid,
+            ...(followUp ? { threadId, teacherName: String(teacherName || teacherProfile.get("displayName") ||
+              teacherProfile.get("name") || "Teacher").slice(0, 120) } : {}),
             ...(linkKind ? { linkKind, linkId } : {}),
             ...(typeof imageJpeg === "string" && imageJpeg.length > 0 && imageJpeg.length <= 49152 ? { imageJpeg } : {}),
           });
@@ -110,7 +140,7 @@ async function deliverAnnouncement(event) {
       if (!delivery.send) return { received: delivery.received, accepted: 0, unconfirmed: 0 };
       const devices = await student.collection("devices").get();
       const outcomes = await Promise.all(devices.docs.map((device) =>
-        sendToDevice(uid, inboxId, device, after.ref.collection("pushAttempts"))));
+        sendToDevice(uid, inboxId, device, after.ref.collection("pushAttempts"), followUp)));
       const accepted = outcomes.filter((outcome) => outcome.status === "accepted");
       return {
         received: 1,
@@ -140,7 +170,7 @@ function earliest(dates) {
   return dates.filter(Boolean).reduce((first, date) => !first || date < first ? date : first, null);
 }
 
-async function sendToDevice(uid, inboxId, device, attempts) {
+async function sendToDevice(uid, inboxId, device, attempts, followUp) {
   if (process.env.FUNCTIONS_EMULATOR === "true") return { status: "localOnly" };
   const attemptId = createHash("sha256").update(JSON.stringify([uid, device.id])).digest("hex");
   const attempt = attempts.doc(attemptId);
@@ -159,7 +189,8 @@ async function sendToDevice(uid, inboxId, device, attempts) {
   try {
     const messageId = await (messaging || getMessaging()).send({
       token: claim.token,
-      data: { type: "teacher_announcement", recipientUid: uid, announcementId: inboxId },
+      data: { type: "teacher_announcement", recipientUid: uid, announcementId: inboxId,
+        ...(followUp ? { conversation: "true" } : {}) },
       android: { priority: "high", ttl: 24 * 60 * 60 * 1000 },
     });
     result = { status: "accepted", sentAt: new Date(), messageId };
@@ -181,4 +212,4 @@ async function sendToDevice(uid, inboxId, device, attempts) {
   return result;
 }
 
-module.exports = { deliverAnnouncement, db, setMessaging };
+module.exports = { deliverAnnouncement, db, setMessaging, setAccounts };

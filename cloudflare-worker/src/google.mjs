@@ -91,11 +91,12 @@ export async function hash(value) {
   return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-export function sendPush(requests, project, accessToken, token, uid, inboxId) {
+export function sendPush(requests, project, accessToken, token, uid, inboxId, followUp) {
   return requests.post("FCM", `https://fcm.googleapis.com/v1/projects/${project}/messages:send`, {
     message: {
       token,
-      data: { type: "teacher_announcement", recipientUid: uid, announcementId: inboxId },
+      data: { type: "teacher_announcement", recipientUid: uid, announcementId: inboxId,
+        ...(followUp ? { conversation: "true" } : {}) },
       android: { priority: "HIGH", ttl: "86400s" },
     },
   }, accessToken);

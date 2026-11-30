@@ -497,7 +497,7 @@ internal fun StudentCoursework(uid: String, coursework: StudentCourseworkState =
                         val done = !item.done
                         setCourseworkDone(uid, item.link, done).addOnCompleteListener { result ->
                             saveError = !result.isSuccessful
-                            if (result.isSuccessful && done) AnnouncementNotifications.cancelReminder(context, uid, item.link.reminderId)
+                            if (result.isSuccessful && done) AnnouncementNotifications.completeCoursework(context, uid, item.link)
                         }
                     }) { Text(if (item.done) "Mark as not done" else "Mark as Done") }
                 }

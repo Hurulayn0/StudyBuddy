@@ -88,6 +88,35 @@ async function main() {
   assert.equal(response.length, 1);
   assert.equal(response[0].document.fields.body.stringValue, 'Verified response');
   assert.ok(response[0].document.fields.createdAt.timestampValue);
+  const equal = (fieldPath, value) => ({ fieldFilter: { field: { fieldPath }, op: 'EQUAL', value: string(value) } });
+  const history = owner => ({ structuredQuery: { ...query.structuredQuery, limit: 12,
+    where: { compositeFilter: { op: 'AND', filters: [
+      equal('studentUid', owner), equal('announcementId', announcementId),
+    ] } },
+  } });
+  const otherStudent = `otherStudent${suffix}`;
+  const own = await request(studentToken, `/users/${teacher}:runQuery`, 200, history(student));
+  assert.equal(own.filter(row => row.document).length, 1);
+  await request(otherStudentToken, `/users/${teacher}:runQuery`, 403, history(student));
+  await request(studentToken, `/users/${teacher}:runQuery`, 403, history(otherStudent));
+
+  await db.doc(`users/${teacher}/students/${student}`).set({});
+  await db.doc('directories/students').set({ members: { [otherStudent]: { name: 'Other student' } } }, { merge: true });
+  const followUp = (targets, source = replyId, thread = announcementId) => ({
+    update: { name: `${documents}/users/${teacher}/announcements/FollowUp123456789012`, fields: {
+      title: string('Local attachment'), body: string('Teacher follow-up'), type: string('general'), status: string('queued'),
+      replyTo: string(source), threadId: string(thread), targets: { arrayValue: { values: targets.map(string) } },
+    } }, currentDocument: { exists: false }, updateTransforms: [serverTime('createdAt'), serverTime('sentAt')],
+  });
+  await commit(teacherToken, followUp([otherStudent]), 403);
+  await commit(teacherToken, followUp([student, otherStudent]), 403);
+  await commit(teacherToken, followUp([student], replyId, 'differentThread'), 403);
+  await commit(teacherToken, followUp([student], replyId.replace(requestId, '00000000-0000-0000-0000-000000000000')), 403);
+  await commit(studentToken, followUp([student]), 403);
+  await commit(otherTeacherToken, followUp([student]), 403);
+  await commit(teacherToken, followUp([student]), 200);
+  await db.doc(`users/${teacher}/announcements/FollowUp123456789012`).update({ status: 'delivered' });
+  console.log('PASS: own conversation history, participant-bound teacher follow-up and denial of forged replies and audiences.');
   console.log('PASS: JPEG shape and size, teacher and audience permissions, receipt-bound immutable reply, and own-teacher ordered query.');
 }
 

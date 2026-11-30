@@ -165,12 +165,13 @@ async function deliverPage(db, entry, teacher, uid, inboxId, cursor, accounts, s
   const assignment = teacher + "/students/" + uid;
   const inbox = student + "/inbox/" + inboxId;
   const discovery = student + "/teachers/" + lastId(teacher);
-  const { linkKind, linkId } = entry.data;
+  const { linkKind, linkId, threadId, replyTo } = entry.data;
+  const followUp = threadId != null || replyTo != null;
   const linked = linkKind && teacher + `/${linkKind === "lesson" ? "lessons" : "coursework"}/${linkId}`;
   const { documents, transaction } = await db.read([
     teacher, student, assignment, inbox, directory, discovery, ...(linked ? [linked] : []),
   ], {
-    start: true, mask: ["role", "students", "lessonId", "standalone", fieldPath("members", uid)],
+    start: true, mask: ["role", "students", "lessonId", "standalone", "displayName", "name", fieldPath("members", uid)],
   });
   let committed = false;
   try {
@@ -182,11 +183,29 @@ async function deliverPage(db, entry, teacher, uid, inboxId, cursor, accounts, s
     // Legacy deployments without a directory still require a teacher assignment and a student profile.
     let allowed = documents.get(student)?.data.role === "student" && documents.has(assignment) &&
       (!members || Object.hasOwn(members, uid));
+    let teacherName;
     if (allowed) {
       const teacherUid = lastId(teacher);
       const enabled = (await accounts([teacherUid, uid])).filter(account => !account.disabled);
-      if (!enabled.some(account => account.localId === teacherUid)) return { rejectTeacher: true };
+      const teacherAccount = enabled.find(account => account.localId === teacherUid);
+      if (!teacherAccount) return { rejectTeacher: true };
+      teacherName = teacherAccount.displayName || teacherProfile.displayName || teacherProfile.name || "Teacher";
       allowed = enabled.some(account => account.localId === uid);
+    }
+    if (allowed && followUp) {
+      const valid = typeof threadId === "string" && SAFE_ID.test(threadId) &&
+        typeof replyTo === "string" && /^[A-Za-z0-9_-]{1,128}~[A-Za-z0-9_-]{1,128}~[a-f0-9-]{36}$/.test(replyTo) &&
+        entry.data.targets?.length === 1 && entry.data.targets[0] === uid &&
+        entry.data.type === "general" && entry.data.body.length <= 500 && !linked && !entry.data.imageJpeg;
+      allowed = false;
+      if (valid) {
+        const replyName = teacher + "/announcementReplies/" + replyTo;
+        const originName = student + "/inbox/" + lastId(teacher) + "_" + threadId;
+        const refs = (await db.read([replyName, originName], { transaction, mask: ["announcementId", "studentUid", "teacherUid"] })).documents;
+        const reply = refs.get(replyName)?.data;
+        allowed = reply?.studentUid === uid && reply.announcementId === threadId &&
+          refs.get(originName)?.data.teacherUid === lastId(teacher);
+      }
     }
     if (allowed && linked) {
       const reference = documents.get(linked)?.data;
@@ -229,6 +248,7 @@ async function deliverPage(db, entry, teacher, uid, inboxId, cursor, accounts, s
       claims.push(create(inbox, {
         title: entry.data.title, body: entry.data.body, type: entry.data.type ?? "general",
         teacherUid: lastId(teacher), sentAt: new Date(entry.data.sentAt),
+        ...(followUp ? { threadId, teacherName: String(teacherName).slice(0, 120) } : {}),
         ...(linked ? { linkKind, linkId } : {}),
         ...(typeof entry.data.imageJpeg === "string" && entry.data.imageJpeg.length > 0 && entry.data.imageJpeg.length <= 49152
           ? { imageJpeg: entry.data.imageJpeg } : {}),
@@ -256,7 +276,7 @@ async function deliverPage(db, entry, teacher, uid, inboxId, cursor, accounts, s
       committed = true;
     }
     const sends = new Map(await Promise.all([...pending].map(async ([key, token]) =>
-      [key, await attemptPush(send, token, uid, inboxId)])));
+      [key, await attemptPush(send, token, uid, inboxId, followUp)])));
     const counted = new Set();
     for (const { device, deviceKey, tokenKey, tokenHash } of registrations) {
       const deviceAttempt = previous.get(deviceKey);
@@ -300,9 +320,9 @@ function storeOutcome(outcome) {
   };
 }
 
-async function attemptPush(send, token, uid, inboxId) {
+async function attemptPush(send, token, uid, inboxId, followUp) {
   try {
-    const { name } = await send(token, uid, inboxId);
+    const { name } = await (followUp ? send(token, uid, inboxId, true) : send(token, uid, inboxId));
     if (typeof name !== "string" || !name.includes("/messages/")) {
       return { status: "unknown", errorCode: "FCM_MESSAGE_ID_MISSING" };
     }
@@ -316,4 +336,4 @@ async function attemptPush(send, token, uid, inboxId) {
 }
 
 export const fcmSender = (requests, project, accessToken) =>
-  (token, uid, id) => sendPush(requests, project, accessToken, token, uid, id);
+  (token, uid, id, followUp) => sendPush(requests, project, accessToken, token, uid, id, followUp);

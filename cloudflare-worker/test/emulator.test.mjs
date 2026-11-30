@@ -157,6 +157,30 @@ test("cloud queue against Firestore and Auth emulators with FCM transport mocked
     await poll();
     assert.equal((await inbox(second, linked).get()).get("linkId"), course);
 
+    const requestId = crypto.randomUUID();
+    const replyTo = `${second}~${future}~${requestId}`;
+    await admin.doc(`users/${teacher}/announcementReplies/${replyTo}`).create({
+      studentUid: second, announcementId: future, requestId, body: "Real student reply", createdAt: new Date(),
+    });
+    const wrongTarget = await seed("wrong", { status: "queued", sentAt: new Date(), targets: [student],
+      threadId: future, replyTo });
+    const beforeFollowUp = sends.length;
+    await poll();
+    assert.equal((await result(wrongTarget)).recipientCount, 0);
+    assert.equal((await inbox(student, wrongTarget).get()).exists, false);
+    assert.equal(sends.length, beforeFollowUp);
+    const followUp = await seed("followup", { status: "queued", sentAt: new Date(), targets: [second],
+      threadId: future, replyTo });
+    await poll();
+    const deliveredReply = await inbox(second, followUp).get();
+    assert.equal(deliveredReply.get("threadId"), future);
+    assert.equal(typeof deliveredReply.get("teacherName"), "string");
+    assert.equal(deliveredReply.get("replyTo"), undefined);
+    assert.equal((await inbox(student, followUp).get()).exists, false);
+    assert.deepEqual(sends.slice(beforeFollowUp).map(message => message.data), [{
+      type: "teacher_announcement", recipientUid: second, announcementId: `${teacher}_${followUp}`, conversation: "true",
+    }]);
+
     const crashed = await seed("crash", { status: "queued", sentAt: new Date(), targets: [second] });
     failFinalCommit = true;
     assert.equal((await poll()).failed, 1);

@@ -83,7 +83,13 @@ class TeacherAnnouncementSystemTest {
             deliver(uid, foreground)
             assertEquals(first.postTime, waitForNotification(foreground).postTime)
             manager.cancel(first.tag, first.id)
+            val cancellationDeadline = SystemClock.elapsedRealtime() + 5000
+            while (notification(foreground) != null && SystemClock.elapsedRealtime() < cancellationDeadline) {
+                SystemClock.sleep(50)
+            }
+            assertEquals(null, notification(foreground))
             deliver(uid, foreground)
+            SystemClock.sleep(250)
             assertEquals(null, notification(foreground))
 
             shell("input keyevent KEYCODE_HOME")

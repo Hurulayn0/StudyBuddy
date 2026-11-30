@@ -24,6 +24,7 @@ class PushInboxActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val uid = intent.getStringExtra("uid")
         val id = intent.getStringExtra("announcement_id")
+        if (uid != null && intent.getBooleanExtra("system_notice", false)) StudentNotificationGroup.refresh(this, uid)
         val directTask = intent.getStringExtra("coursework_teacher")?.let { teacher ->
             intent.getStringExtra("coursework_id")?.let { CourseworkLink(teacher, it).takeIf { link -> link.valid } }
         }
@@ -45,12 +46,14 @@ class PushInboxActivity : ComponentActivity() {
                             val selected = items.firstOrNull { it.id == id }
                             var reminder by rememberSaveable { mutableStateOf(false) }
                             if (selected != null) {
+                                var conversationVersion by remember(selected.id) { mutableIntStateOf(0) }
                                 LinkedRecord(selected)
                                 val reminderId = selected.courseworkLink()?.reminderId ?: selected.id
                                 val activeReminder = rememberActiveAnnouncementReminder(uid, selected.id, reminderId)
                                 AnnouncementCard(selected) {
                                     selected.imageJpeg?.let { AnnouncementImage(it) }
-                                    if (selected.teacherUid != null) AnnouncementReplyButton(uid, selected)
+                                    if (selected.threadId != null) ConversationHistory(uid, selected, conversationVersion)
+                                    if (selected.teacherUid != null) AnnouncementReplyButton(uid, selected) { conversationVersion++ }
                                     TextButton(onClick = { reminder = true }) {
                                         Text(if (activeReminder > 0) "Edit reminder" else "Remind me")
                                     }
@@ -74,6 +77,35 @@ class PushInboxActivity : ComponentActivity() {
             .putExtra("uid", uid).putExtra("announcement_id", id)
         fun openCoursework(context: Context, uid: String, link: CourseworkLink) = Intent(context, PushInboxActivity::class.java)
             .putExtra("uid", uid).putExtra("coursework_teacher", link.teacherUid).putExtra("coursework_id", link.id)
+    }
+}
+
+@Composable
+private fun ConversationHistory(uid: String, item: Announcement, version: Int) {
+    var history by remember(uid, item.id) { mutableStateOf<AnnouncementConversation?>(null) }
+    var failed by remember(uid, item.id) { mutableStateOf(false) }
+    DisposableEffect(uid, item.id, version) {
+        var active = true
+        loadAnnouncementConversation(uid, item).addOnCompleteListener { result ->
+            if (active) {
+                failed = !result.isSuccessful
+                if (result.isSuccessful) history = result.result
+            }
+        }
+        onDispose { active = false }
+    }
+    Text("Conversation", style = MaterialTheme.typography.titleMedium)
+    val conversation = history
+    if (conversation == null) {
+        Text(if (failed) "Couldn't load the conversation." else "Loading conversation…")
+    } else {
+        val format = remember { java.text.DateFormat.getDateTimeInstance() }
+        conversation.messages.takeLast(12).forEach { message ->
+            Text(if (message.fromTeacher) conversation.teacher else conversation.student,
+                style = MaterialTheme.typography.labelMedium)
+            Text(message.body)
+            Text(format.format(java.util.Date(message.time)), style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 

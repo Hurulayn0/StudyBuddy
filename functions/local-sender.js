@@ -45,6 +45,7 @@ async function configure() {
     }}, "local-sender");
     // Keep the core free of desktop login dependencies.
     require("./delivery").setMessaging(getMessaging(app));
+    require("./delivery").setAccounts(getAuth(app));
     return app;
   }
   // Otherwise use ADC (GOOGLE_APPLICATION_CREDENTIALS / gcloud ADC).

@@ -21,11 +21,17 @@ class StudySessionServiceTest {
         val original = prefs.all.toMap()
         val manager = context.getSystemService(NotificationManager::class.java)
         fun awaitState(phase: String, notification: Boolean = true) {
+            val expectedAction = if (phase == "paused") "Resume" else "Pause"
+            fun notificationMatches(): Boolean {
+                val active = manager.activeNotifications.singleOrNull { it.id == 8100 }?.notification
+                if (!notification) return active == null
+                return active?.actions?.any { it.title.toString() == expectedAction } == true
+            }
             val deadline = SystemClock.elapsedRealtime() + 8000
             while (SystemClock.elapsedRealtime() < deadline && (LessonEvents.state(context).phase != phase ||
-                (manager.activeNotifications.any { it.id == 8100 } != notification))) SystemClock.sleep(100)
+                !notificationMatches())) SystemClock.sleep(100)
             assertEquals(phase, LessonEvents.state(context).phase)
-            assertEquals(notification, manager.activeNotifications.any { it.id == 8100 })
+            assertTrue("Timer notification did not match phase $phase", notificationMatches())
         }
         if (Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.grantRuntimePermission(
             context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)

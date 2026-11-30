@@ -45,6 +45,8 @@ internal data class Announcement(
     val due: Date? = null,
     val scheduledFor: Date? = null,
     val imageJpeg: String? = null,
+    val threadId: String? = null,
+    val teacherName: String? = null,
 )
 
 internal data class AnnouncementFeed(val items: List<Announcement>, val error: String?, val loading: Boolean)
@@ -99,8 +101,8 @@ internal fun rememberAnnouncements(
                     val current = items.map { it.id }.toSet()
                     val previous = previousServerIds
                     previousServerIds = current
-                    if (previous != null) (current - previous).forEach { id ->
-                        AnnouncementNotifications.receive(context, uid, id)
+                    if (previous != null) items.filter { it.id !in previous }.forEach { item ->
+                        AnnouncementNotifications.receive(context, uid, item.id, item.threadId != null)
                     }
                 }
             }
@@ -135,5 +137,7 @@ internal fun DocumentSnapshot.toAnnouncement(): Announcement? {
         due = getDate("due"),
         scheduledFor = getDate("scheduledFor"),
         imageJpeg = getString("imageJpeg"),
+        threadId = getString("threadId"),
+        teacherName = getString("teacherName"),
     )
 }

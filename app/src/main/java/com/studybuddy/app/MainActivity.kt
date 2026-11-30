@@ -75,25 +75,33 @@ private val Soft = Color(0xFFF6F0FF)
 
 class MainActivity : ComponentActivity() {
     private var requestedTask by mutableStateOf<Int?>(null)
+    private var requestedInbox by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestedTask = intent.getIntExtra("personal_task_id", -1).takeIf { it >= 0 }
         intent.removeExtra("personal_task_id")
+        requestedInbox = intent.getStringExtra("student_inbox_uid")
+        intent.removeExtra("student_inbox_uid")
         com.studybuddy.app.school.SchoolSchedule.reconcile(this)
-        setContent { StudyBuddyTheme { StudyBuddyApp(requestedTask, onOpenTask = { requestedTask = null }) } }
+        setContent { StudyBuddyTheme {
+            StudyBuddyApp(requestedTask, requestedInbox, onOpenTask = { requestedTask = null },
+                onOpenInbox = { requestedInbox = null })
+        } }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         requestedTask = intent.getIntExtra("personal_task_id", -1).takeIf { it >= 0 }
         intent.removeExtra("personal_task_id")
+        requestedInbox = intent.getStringExtra("student_inbox_uid")
+        intent.removeExtra("student_inbox_uid")
         setIntent(intent)
     }
 }
 
 @Composable
-private fun StudyBuddyApp(requestedTask: Int?, onOpenTask: () -> Unit) {
+private fun StudyBuddyApp(requestedTask: Int?, requestedInbox: String?, onOpenTask: () -> Unit, onOpenInbox: () -> Unit) {
     val context = LocalContext.current
     val auth = remember(context) {
         if (FirebaseConnection.initialize(context)) FirebaseConnection.auth() else null
@@ -129,7 +137,8 @@ private fun StudyBuddyApp(requestedTask: Int?, onOpenTask: () -> Unit) {
         }
         else -> key(uid) {
             TeacherAnnouncementPermission()
-            StudentApp(uid, session.user?.email.orEmpty().substringBefore('@'), requestedTask, onOpenTask, onSignOut = ::signOut)
+            StudentApp(uid, session.user?.email.orEmpty().substringBefore('@'), requestedTask,
+                requestedInbox == uid, onOpenTask, onOpenInbox, onSignOut = ::signOut)
         }
     }
 
@@ -142,7 +151,10 @@ private fun StudyBuddyApp(requestedTask: Int?, onOpenTask: () -> Unit) {
 }
 
 @Composable
-private fun StudentApp(uid: String, studentName: String, requestedTask: Int?, onOpenTask: () -> Unit, onSignOut: () -> Unit) {
+private fun StudentApp(
+    uid: String, studentName: String, requestedTask: Int?, requestedInbox: Boolean,
+    onOpenTask: () -> Unit, onOpenInbox: () -> Unit, onSignOut: () -> Unit,
+) {
     var screen by rememberSaveable { mutableStateOf("Home") }
     var focusedTask by rememberSaveable { mutableStateOf<Int?>(null) }
     LaunchedEffect(requestedTask) {
@@ -150,6 +162,12 @@ private fun StudentApp(uid: String, studentName: String, requestedTask: Int?, on
             focusedTask = requestedTask
             screen = "Tasks"
             onOpenTask()
+        }
+    }
+    LaunchedEffect(requestedInbox) {
+        if (requestedInbox) {
+            screen = "Notifications"
+            onOpenInbox()
         }
     }
     val context = LocalContext.current

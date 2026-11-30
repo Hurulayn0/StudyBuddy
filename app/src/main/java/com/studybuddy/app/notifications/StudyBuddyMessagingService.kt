@@ -21,5 +21,5 @@ internal fun receiveTeacherAnnouncement(context: android.content.Context, data: 
     if (data["type"] != "teacher_announcement") return
     val uid = data["recipientUid"] ?: return
     val id = data["announcementId"] ?: return
-    AnnouncementNotifications.receive(context, uid, id)
+    AnnouncementNotifications.receive(context, uid, id, conversation = data["conversation"] == "true")
 }
