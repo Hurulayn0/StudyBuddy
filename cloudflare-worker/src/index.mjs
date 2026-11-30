@@ -1,9 +1,11 @@
+import { instantDelivery } from "./instant.mjs";
 import { directoryAccounts, syncDirectory } from "./directory.mjs";
 import { drainQueue, fcmSender } from "./delivery.mjs";
 import { Firestore } from "./firestore.mjs";
 import { GoogleRequests, serviceToken } from "./google.mjs";
 
 export default {
+  fetch(request, env) { return instantDelivery(request, env); },
   async scheduled(controller, env) {
     const requests = new GoogleRequests();
     const project = env.FIREBASE_PROJECT_ID;

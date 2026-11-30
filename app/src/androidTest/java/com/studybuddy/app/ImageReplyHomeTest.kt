@@ -27,6 +27,7 @@ import com.studybuddy.app.notifications.AnnouncementNotifications
 import com.studybuddy.app.notifications.FirebaseConnection
 import com.studybuddy.app.notifications.decodeAnnouncementImage
 import com.studybuddy.app.notifications.readAnnouncementImage
+import com.studybuddy.app.notifications.saveAnnouncementSubmission
 import com.studybuddy.app.notifications.userDocument
 import java.io.File
 import java.text.DateFormat
@@ -61,6 +62,28 @@ class ImageReplyHomeTest {
     private val run get() = checkNotNull(InstrumentationRegistry.getArguments().getString("replyRun"))
     private val imageReply = "Image reply from the notification panel"
     private val plainReply = "Plain reply from the notification panel"
+
+    @Test fun teacherSubmissionTriggersInstantCloudDelivery() {
+        check(!BuildConfig.USE_FIREBASE_EMULATORS)
+        signIn("teacher")
+        val source = announcement("Picker announcement realfcm1128")
+        val image = checkNotNull(source.getString("imageJpeg"))
+        val notice = userDocument(teacher).collection("announcements").document()
+        val started = SystemClock.elapsedRealtime()
+        Tasks.await(saveAnnouncementSubmission(teacher, notice.id, "Instant Android $run",
+            "Android submission and automatic cloud trigger test", "general", listOf(student),
+            null, null, java.util.Date(System.currentTimeMillis() + 3600000), true, null, image), 20, TimeUnit.SECONDS)
+        await(30_000, "Android-triggered cloud delivery") {
+            Tasks.await(notice.get(Source.SERVER), 5, TimeUnit.SECONDS).getString("status") == "delivered"
+        }
+        val sent = Tasks.await(notice.get(Source.SERVER), 5, TimeUnit.SECONDS)
+        assertEquals(1L, sent.getLong("pushAccepted"))
+        assertEquals(1L, sent.getLong("recipientCount"))
+        val result = org.json.JSONObject().put("announcementId", notice.id)
+            .put("elapsedMs", SystemClock.elapsedRealtime() - started).put("fcmAccepted", 1)
+        val directory = checkNotNull(context.getExternalFilesDir("verification"))
+        File(directory, "instant-android-result.json").writeText(result.toString())
+    }
 
     @Test fun teacherUsesThePickerAndSeesTwoLiveReplies() {
         signIn("teacher")

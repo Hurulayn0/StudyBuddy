@@ -76,5 +76,7 @@ internal fun saveAnnouncementSubmission(
         tx.set(notice, announcementFields(title, body, type, recipients, kind, recordId, lesson, due,
             sendNow, scheduledFor, imageJpeg))
         null
+    }.addOnSuccessListener {
+        if (sendNow && scheduledFor == null) requestInstantAnnouncement(uid, id)
     }
 }

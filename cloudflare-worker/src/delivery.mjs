@@ -342,3 +342,23 @@ async function attemptPush(send, token, uid, inboxId, followUp) {
 
 export const fcmSender = (requests, project, accessToken) =>
   (token, uid, id, followUp) => sendPush(requests, project, accessToken, token, uid, id, followUp);
+
+// Process only the authenticated teacher's selected queued notice. Cron shares these leases and push claims.
+export async function deliverAnnouncement(db, teacherUid, id, { accounts, send }) {
+  const name = db.name(`users/${teacherUid}/announcements/${id}`);
+  let entry = (await db.read([name])).documents.get(name);
+  if (!entry) return "missing";
+  for (let round = 0; round < 6 && db.requests.used <= 32; round++) {
+    if (entry.data.status !== "queued") return entry.data.status;
+    if ((entry.data.leaseUntil ?? 0) > Date.now()) return "pending";
+    try {
+      const result = await work(db, entry, teacherUid, id, accounts, send);
+      if (result.status) return result.status;
+      entry = result.entry;
+    } catch (error) {
+      if (error instanceof GoogleError && ["ABORTED", "FAILED_PRECONDITION", "ALREADY_EXISTS"].includes(error.code)) return "pending";
+      throw error;
+    }
+  }
+  return "pending";
+}

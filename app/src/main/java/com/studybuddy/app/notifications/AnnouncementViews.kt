@@ -245,6 +245,7 @@ internal fun TeacherNotificationHistory(uid: String, items: List<Announcement>, 
                         )).addOnCompleteListener { task ->
                             submitting = false
                             sendError = !task.isSuccessful
+                            if (task.isSuccessful) requestInstantAnnouncement(uid, item.id)
                         }
                     }) { Text(if (submitting) "Submitting…" else if (item.retryable) "Retry failed delivery" else "Send Now") }
                 }
