@@ -114,6 +114,10 @@ async function main() {
   await commit(teacherToken, followUp([student], replyId.replace(requestId, '00000000-0000-0000-0000-000000000000')), 403);
   await commit(studentToken, followUp([student]), 403);
   await commit(otherTeacherToken, followUp([student]), 403);
+  const rootReceipt = db.doc(`users/${student}/inbox/${teacher}_${announcementId}`);
+  await rootReceipt.delete();
+  await commit(teacherToken, followUp([student]), 403);
+  await rootReceipt.set({ teacherUid: teacher });
   await commit(teacherToken, followUp([student]), 200);
   await db.doc(`users/${teacher}/announcements/FollowUp123456789012`).update({ status: 'delivered' });
   console.log('PASS: own conversation history, participant-bound teacher follow-up and denial of forged replies and audiences.');

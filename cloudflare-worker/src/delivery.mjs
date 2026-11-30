@@ -248,7 +248,8 @@ async function deliverPage(db, entry, teacher, uid, inboxId, cursor, accounts, s
       claims.push(create(inbox, {
         title: entry.data.title, body: entry.data.body, type: entry.data.type ?? "general",
         teacherUid: lastId(teacher), sentAt: new Date(entry.data.sentAt),
-        ...(followUp ? { threadId, teacherName: String(teacherName).slice(0, 120) } : {}),
+        teacherName: String(teacherName).slice(0, 120),
+        ...(followUp ? { threadId } : {}),
         ...(linked ? { linkKind, linkId } : {}),
         ...(typeof entry.data.imageJpeg === "string" && entry.data.imageJpeg.length > 0 && entry.data.imageJpeg.length <= 49152
           ? { imageJpeg: entry.data.imageJpeg } : {}),

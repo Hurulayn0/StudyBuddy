@@ -317,12 +317,17 @@ internal fun Announcement.deliveryLabel(): String {
 }
 
 @Composable
-internal fun AnnouncementCard(item: Announcement, onOpen: (() -> Unit)? = null, actions: @Composable ColumnScope.() -> Unit) {
+internal fun AnnouncementCard(
+    item: Announcement,
+    onOpen: (() -> Unit)? = null,
+    showBody: Boolean = true,
+    actions: @Composable ColumnScope.() -> Unit,
+) {
     val cardModifier = Modifier.fillMaxWidth()
     Card(if (onOpen == null) cardModifier else cardModifier.clickable(onClick = onOpen)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(item.title, style = MaterialTheme.typography.titleMedium)
-            Text(item.body)
+            if (showBody) Text(item.body)
             Text(item.type.label, style = MaterialTheme.typography.labelLarge)
             actions()
         }

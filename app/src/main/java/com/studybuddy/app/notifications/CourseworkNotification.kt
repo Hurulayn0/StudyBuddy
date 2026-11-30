@@ -1,6 +1,8 @@
 package com.studybuddy.app.notifications
 
+import android.app.Notification
 import android.content.Context
+import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
@@ -11,6 +13,8 @@ import com.studybuddy.app.R
 import com.studybuddy.app.school.courseworkLink
 import java.text.DateFormat
 import java.util.Date
+
+private const val COURSEWORK_LAYOUT = "studybuddy.coursework_layout"
 
 internal data class NotificationCoursework(
     val title: String,
@@ -43,17 +47,30 @@ internal fun loadNotificationCoursework(item: Announcement): Task<NotificationCo
     }
 }
 
-internal fun NotificationCompat.Builder.setCourseworkStyle(context: Context, work: NotificationCoursework) {
-    val expanded = RemoteViews(context.packageName, R.layout.notification_coursework).apply {
-        setTextViewText(R.id.coursework_notification_type, "${context.getString(R.string.app_name)} · ${work.type.label}")
-        setTextViewText(R.id.coursework_notification_title, work.title)
-        val details = listOfNotNull(work.lesson, work.deadline()).joinToString("\n")
+private fun courseworkLayout(context: Context, fields: Bundle): RemoteViews =
+    RemoteViews(context.packageName, R.layout.notification_coursework).apply {
+        setTextViewText(R.id.coursework_notification_type, fields.getString("type"))
+        setTextViewText(R.id.coursework_notification_title, fields.getString("title"))
+        val details = fields.getString("details").orEmpty()
         setTextViewText(R.id.coursework_notification_details, details)
-        setViewVisibility(R.id.coursework_notification_details, if (details.isEmpty()) View.GONE else View.VISIBLE)
-        setTextViewText(R.id.coursework_notification_body, work.body)
+        setViewVisibility(R.id.coursework_notification_details, if (details.isBlank()) View.GONE else View.VISIBLE)
+        setTextViewText(R.id.coursework_notification_body, fields.getString("body"))
     }
+
+internal fun Notification.courseworkNotificationLayout(context: Context): RemoteViews? =
+    extras.getBundle(COURSEWORK_LAYOUT)?.let { courseworkLayout(context, it) }
+
+internal fun NotificationCompat.Builder.setCourseworkStyle(context: Context, work: NotificationCoursework) {
+    val details = listOfNotNull(work.lesson, work.deadline()).joinToString(" · ")
+    val fields = Bundle().apply {
+        putString("type", work.type.label)
+        putString("title", work.title)
+        putString("details", details)
+        putString("body", work.body)
+    }
+    addExtras(Bundle().apply { putBundle(COURSEWORK_LAYOUT, fields) })
     setContentTitle(work.title)
-    setContentText(listOfNotNull(work.type.label, work.lesson, work.deadline()).joinToString(" · "))
-    setCustomBigContentView(expanded)
+    setContentText("${work.type.label} · ${work.body}")
+    setCustomBigContentView(courseworkLayout(context, fields))
     setStyle(NotificationCompat.DecoratedCustomViewStyle())
 }

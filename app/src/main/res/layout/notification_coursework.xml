@@ -2,20 +2,17 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="#F6F0FF"
     android:orientation="vertical"
-    android:paddingStart="12dp"
-    android:paddingTop="6dp"
-    android:paddingEnd="12dp"
-    android:paddingBottom="6dp">
+    android:paddingTop="2dp"
+    android:paddingBottom="2dp">
 
     <TextView
         android:id="@+id/coursework_notification_type"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:textColor="#6754A7"
-        android:textSize="12sp"
-        android:textStyle="bold" />
+        android:ellipsize="end"
+        android:maxLines="1"
+        style="@style/TextAppearance.Compat.Notification.Info" />
 
     <TextView
         android:id="@+id/coursework_notification_title"
@@ -23,18 +20,15 @@
         android:layout_height="wrap_content"
         android:ellipsize="end"
         android:maxLines="2"
-        android:textColor="#392D57"
-        android:textSize="16sp"
-        android:textStyle="bold" />
+        style="@style/TextAppearance.Compat.Notification.Title" />
 
     <TextView
         android:id="@+id/coursework_notification_details"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:ellipsize="end"
-        android:maxLines="3"
-        android:textColor="#392D57"
-        android:textSize="12sp" />
+        android:maxLines="2"
+        style="@style/TextAppearance.Compat.Notification.Info" />
 
     <TextView
         android:id="@+id/coursework_notification_body"
@@ -42,6 +36,5 @@
         android:layout_height="wrap_content"
         android:ellipsize="end"
         android:maxLines="2"
-        android:textColor="#392D57"
-        android:textSize="12sp" />
+        style="@style/TextAppearance.Compat.Notification" />
 </LinearLayout>

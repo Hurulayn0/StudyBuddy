@@ -58,11 +58,8 @@ internal object StudentNotificationGroup {
             val builder = Notification.Builder.recoverBuilder(context, child.notification)
                 .setGroup(expectedGroup).setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
                 .setOnlyAlertOnce(true)
-            if (child.notification.extras.getString(Notification.EXTRA_TEMPLATE) ==
-                Notification.DecoratedCustomViewStyle::class.java.name) {
-                @Suppress("DEPRECATION")
-                child.notification.bigContentView?.let(builder::setCustomBigContentView)
-            }
+            // Recreate the app layout from its fields. The posted view can already contain a system wrapper.
+            child.notification.courseworkNotificationLayout(context)?.let(builder::setCustomBigContentView)
             manager.notify(child.tag, child.id, builder.build())
         }
         if (changes.isNotEmpty() && retries > 0) {
@@ -75,18 +72,20 @@ internal object StudentNotificationGroup {
             if (changes.isEmpty()) manager.cancel(key, SUMMARY_ID)
             return
         }
-        val title = context.resources.getQuantityString(R.plurals.student_notification_count, children.size, children.size)
-        val style = NotificationCompat.InboxStyle().setBigContentTitle(title)
+        val count = context.resources.getQuantityString(R.plurals.student_notification_count, children.size, children.size)
+        val style = NotificationCompat.InboxStyle().setBigContentTitle(count)
         children.take(5).forEach { child ->
-            child.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.let(style::addLine)
+            child.notification.extras.getCharSequence(Notification.EXTRA_TITLE)
+                ?.toString()?.replace(Regex("\\s+"), " ")?.trim()
+                ?.takeIf(String::isNotEmpty)?.let(style::addLine)
         }
         val openInbox = Intent(context, MainActivity::class.java).setData(uri(uid, "inbox"))
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra("student_inbox_uid", uid)
         val open = PendingIntent.getActivity(context, 0, openInbox, PendingIntent.FLAG_IMMUTABLE)
         val summary = NotificationCompat.Builder(context, children.first().notification.channelId)
-            .setSmallIcon(R.drawable.ic_notification_book).setContentTitle(title)
-            .setContentText(context.getString(R.string.app_name)).setNumber(children.size)
+            .setSmallIcon(R.drawable.ic_notification_book).setContentTitle(context.getString(R.string.app_name))
+            .setContentText(count).setNumber(children.size)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setStyle(style).setGroup(key).setGroupSummary(true)
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN).setOnlyAlertOnce(true)

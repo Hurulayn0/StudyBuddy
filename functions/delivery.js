@@ -129,8 +129,9 @@ async function deliverAnnouncement(event) {
             type: after.get("type") ?? "general",
             sentAt: after.get("sentAt"),
             teacherUid,
-            ...(followUp ? { threadId, teacherName: String(teacherName || teacherProfile.get("displayName") ||
-              teacherProfile.get("name") || "Teacher").slice(0, 120) } : {}),
+            teacherName: String(teacherName || teacherProfile.get("displayName") ||
+              teacherProfile.get("name") || "Teacher").slice(0, 120),
+            ...(followUp ? { threadId } : {}),
             ...(linkKind ? { linkKind, linkId } : {}),
             ...(typeof imageJpeg === "string" && imageJpeg.length > 0 && imageJpeg.length <= 49152 ? { imageJpeg } : {}),
           });

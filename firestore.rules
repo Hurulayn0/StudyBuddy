@@ -174,7 +174,10 @@ service cloud.firestore {
       match /announcements/{id} {
         function validFollowUp(data) {
           let reply = get(/databases/$(database)/documents/users/$(uid)/announcementReplies/$(data.replyTo)).data;
+          let received = get(/databases/$(database)/documents/users/$(reply.studentUid)/inbox/$(uid + '_' + data.threadId)).data;
           return data.targets == [reply.studentUid] && data.threadId == reply.announcementId
+            && received.teacherUid == uid
+            && get(/databases/$(database)/documents/users/$(reply.studentUid)).data.role == 'student'
             && exists(/databases/$(database)/documents/users/$(uid)/students/$(reply.studentUid))
             && data.type == 'general' && data.body.size() <= 500 && data.status == 'queued'
             && !data.keys().hasAny(['linkKind', 'linkId', 'imageJpeg', 'lessonId', 'due', 'scheduledFor']);

@@ -12,7 +12,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
+import com.google.firebase.firestore.DocumentSnapshot
 import com.studybuddy.app.AccountRole
 import com.studybuddy.app.rememberAccountSession
 import com.studybuddy.app.school.CourseworkLink
@@ -24,6 +26,7 @@ class PushInboxActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val uid = intent.getStringExtra("uid")
         val id = intent.getStringExtra("announcement_id")
+        val openReminder = intent.action == OPEN_REMINDER
         if (uid != null && intent.getBooleanExtra("system_notice", false)) StudentNotificationGroup.refresh(this, uid)
         val directTask = intent.getStringExtra("coursework_teacher")?.let { teacher ->
             intent.getStringExtra("coursework_id")?.let { CourseworkLink(teacher, it).takeIf { link -> link.valid } }
@@ -44,22 +47,27 @@ class PushInboxActivity : ComponentActivity() {
                             }
                             val (items, error) = rememberAnnouncements(uid)
                             val selected = items.firstOrNull { it.id == id }
-                            var reminder by rememberSaveable { mutableStateOf(false) }
+                            var reminder by rememberSaveable(id) { mutableStateOf(openReminder) }
                             if (selected != null) {
-                                var conversationVersion by remember(selected.id) { mutableIntStateOf(0) }
                                 LinkedRecord(selected)
                                 val reminderId = selected.courseworkLink()?.reminderId ?: selected.id
                                 val activeReminder = rememberActiveAnnouncementReminder(uid, selected.id, reminderId)
-                                AnnouncementCard(selected) {
+                                val hasConversation = selected.originalAnnouncementId() != null
+                                AnnouncementCard(selected, showBody = !hasConversation) {
                                     selected.imageJpeg?.let { AnnouncementImage(it) }
-                                    if (selected.threadId != null) ConversationHistory(uid, selected, conversationVersion)
-                                    if (selected.teacherUid != null) AnnouncementReplyButton(uid, selected) { conversationVersion++ }
+                                    if (hasConversation) {
+                                        val account = session.user
+                                        val studentName = account?.displayName?.takeIf(String::isNotBlank)
+                                            ?: account?.email?.substringBefore('@') ?: "Student"
+                                        ConversationHistory(uid, selected, items, studentName)
+                                    }
+                                    if (selected.teacherUid != null) AnnouncementReplyButton(uid, selected)
                                     TextButton(onClick = { reminder = true }) {
                                         Text(if (activeReminder > 0) "Edit reminder" else "Remind me")
                                     }
                                 }
                                 if (reminder) {
-                                    AnnouncementReminderDialog(uid, items, selected.id) { reminder = false }
+                                    AnnouncementReminderDialog(uid, listOf(selected), selected.id) { reminder = false }
                                 }
                             } else Text(error ?: "This announcement is loading or no longer available.")
                         } else {
@@ -73,7 +81,10 @@ class PushInboxActivity : ComponentActivity() {
     }
 
     internal companion object {
-        fun openAnnouncement(context: Context, uid: String, id: String) = Intent(context, PushInboxActivity::class.java)
+        private const val OPEN_REMINDER = "com.studybuddy.app.OPEN_ANNOUNCEMENT_REMINDER"
+
+        fun openAnnouncement(context: Context, uid: String, id: String, remind: Boolean = false) =
+            Intent(context, PushInboxActivity::class.java).apply { if (remind) action = OPEN_REMINDER }
             .putExtra("uid", uid).putExtra("announcement_id", id)
         fun openCoursework(context: Context, uid: String, link: CourseworkLink) = Intent(context, PushInboxActivity::class.java)
             .putExtra("uid", uid).putExtra("coursework_teacher", link.teacherUid).putExtra("coursework_id", link.id)
@@ -81,30 +92,42 @@ class PushInboxActivity : ComponentActivity() {
 }
 
 @Composable
-private fun ConversationHistory(uid: String, item: Announcement, version: Int) {
-    var history by remember(uid, item.id) { mutableStateOf<AnnouncementConversation?>(null) }
-    var failed by remember(uid, item.id) { mutableStateOf(false) }
-    DisposableEffect(uid, item.id, version) {
-        var active = true
-        loadAnnouncementConversation(uid, item).addOnCompleteListener { result ->
-            if (active) {
-                failed = !result.isSuccessful
-                if (result.isSuccessful) history = result.result
-            }
+private fun ConversationHistory(uid: String, item: Announcement, inbox: List<Announcement>, studentName: String) {
+    val teacher = item.teacherUid ?: return
+    val thread = item.originalAnnouncementId() ?: return
+    var replies by remember(uid, teacher, thread) { mutableStateOf<List<DocumentSnapshot>?>(null) }
+    var failed by remember(uid, teacher, thread) { mutableStateOf(false) }
+    DisposableEffect(uid, teacher, thread) {
+        val listener = ownAnnouncementReplies(uid, teacher, thread).addSnapshotListener { snapshot, error ->
+            failed = error != null
+            if (snapshot != null) replies = snapshot.documents
         }
-        onDispose { active = false }
+        onDispose { listener.remove() }
     }
+    val conversation = conversationHistory(item, inbox, replies.orEmpty(), studentName)
+    val format = remember { java.text.DateFormat.getDateTimeInstance() }
     Text("Conversation", style = MaterialTheme.typography.titleMedium)
-    val conversation = history
-    if (conversation == null) {
-        Text(if (failed) "Couldn't load the conversation." else "Loading conversation…")
-    } else {
-        val format = remember { java.text.DateFormat.getDateTimeInstance() }
-        conversation.messages.takeLast(12).forEach { message ->
-            Text(if (message.fromTeacher) conversation.teacher else conversation.student,
-                style = MaterialTheme.typography.labelMedium)
-            Text(message.body)
-            Text(format.format(java.util.Date(message.time)), style = MaterialTheme.typography.bodySmall)
+    if (failed) Text("Couldn't load your replies.")
+    else if (replies == null) Text("Loading replies…")
+    conversation.messages.forEach { message ->
+        key(message.fromTeacher, message.id) {
+            val scheme = MaterialTheme.colorScheme
+            Column(Modifier.fillMaxWidth()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(0.88f)
+                        .align(if (message.fromTeacher) Alignment.Start else Alignment.End),
+                    shape = MaterialTheme.shapes.medium,
+                    color = if (message.fromTeacher) scheme.surface else scheme.primaryContainer,
+                    contentColor = if (message.fromTeacher) scheme.onSurface else scheme.onPrimaryContainer,
+                ) {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(if (message.fromTeacher) conversation.teacher else "${conversation.student} (you)",
+                            style = MaterialTheme.typography.labelMedium)
+                        Text(message.body)
+                        Text(format.format(java.util.Date(message.time)), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
         }
     }
 }

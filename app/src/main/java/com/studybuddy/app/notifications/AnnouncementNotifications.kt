@@ -265,9 +265,10 @@ internal object AnnouncementNotifications {
         runCatching { context.getSystemService(NotificationManager::class.java).notify(active.tag, active.id, builder.build()) }
     }
 
-    private fun openIntent(context: Context, uid: String, id: String) =
+    private fun openIntent(context: Context, uid: String, id: String, remind: Boolean = false) =
         android.app.TaskStackBuilder.create(context).addNextIntentWithParentStack(
-            PushInboxActivity.openAnnouncement(context, uid, id).setData(uri(uid, id)).putExtra("system_notice", true)
+            PushInboxActivity.openAnnouncement(context, uid, id, remind)
+                .setData(uri(uid, id)).putExtra("system_notice", true)
         ).getPendingIntent(0, PendingIntent.FLAG_IMMUTABLE)
 
     private fun show(
@@ -305,7 +306,11 @@ internal object AnnouncementNotifications {
             if (task != null) {
                 // Android shows three buttons. The content tap opens this exact task.
                 builder.setSubText("Tap to open task")
-                builder.addAction(academicAction(context, ACADEMIC_REMIND, "Remind Me", uid, id))
+                if (coursework != null) {
+                    builder.addAction(0, "Remind Me", openIntent(context, uid, id, remind = true))
+                } else {
+                    builder.addAction(academicAction(context, ACADEMIC_REMIND, "Remind Me", uid, id))
+                }
                 builder.addAction(academicAction(context, ACADEMIC_DONE, "Mark as Done", uid, id))
             }
         } else {

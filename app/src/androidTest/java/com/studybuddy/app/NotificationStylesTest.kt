@@ -74,7 +74,7 @@ class NotificationStylesTest {
         compose.onNodeWithTag(followUpTag).performScrollTo().performClick()
         compose.onNodeWithText("Message").performTextInput(followUp)
         click("Send reply")
-        waitText("Reply queued for delivery.")
+        waitText("Reply queued for delivery. Push delivery has not been confirmed.")
         val responses = awaitValue("second student reply for $run", 120_000) {
             get(replies.get(Source.SERVER)).documents.takeIf { it.size == 2 }
         }
@@ -117,6 +117,13 @@ class NotificationStylesTest {
             replyFromShade(original, firstReply)
             reply(regular, firstReply)
         }
+        regular.contentIntent.send()
+        waitText("Conversation")
+        waitText(firstReply)
+        waitText("Local student (you)")
+        assertEquals(1, compose.onAllNodesWithText(firstReply).fetchSemanticsNodes().size)
+        assertEquals(1, compose.onAllNodesWithText("Please review the reading before our next class.")
+            .fetchSemanticsNodes().size)
         manager.cancel("teacher_announcements:$student:${originalInbox.id}", 9500)
         StudentNotificationGroup.refresh(context, student)
 
@@ -124,6 +131,8 @@ class NotificationStylesTest {
             get(userDocument(student).collection("inbox").whereEqualTo("body", followUp).get(Source.SERVER))
                 .documents.firstOrNull { it.getString("threadId") == threadId }
         }
+        waitText(followUp)
+        assertEquals(1, compose.onAllNodesWithText(followUp).fetchSemanticsNodes().size)
         receive(conversation.id, conversation = true)
         val thread = awaitValue("MessagingStyle") {
             manager.activeNotifications.singleOrNull {
@@ -147,6 +156,8 @@ class NotificationStylesTest {
         StudySessionService.request(context, "start")
         awaitValue("study timer") { manager.activeNotifications.singleOrNull { it.id == 8100 } }
         if (!replay) reply(thread.notification, secondReply)
+        waitText(secondReply)
+        assertEquals(1, compose.onAllNodesWithText(secondReply).fetchSemanticsNodes().size)
 
         try {
             // The real original announcement is still a separate event from the conversation.
@@ -174,6 +185,8 @@ class NotificationStylesTest {
             assertCourseworkLayout(examNotice, task, exam, "Exam", "Review the query and indexing exercises.")
             val remaining = awaitValue("three notifications grouped") { summary()?.takeIf { it.number == 3 } }
             assertEquals(Notification.InboxStyle::class.java.name, remaining.extras.getString(Notification.EXTRA_TEMPLATE))
+            assertEquals("StudyBuddy", remaining.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+            assertEquals("3 New Notifications", remaining.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
             awaitValue("three Android child records in the same group") {
                 manager.activeNotifications.filter {
                     it.notification.group == remaining.group && it.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0
@@ -182,6 +195,10 @@ class NotificationStylesTest {
             val lines = remaining.extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)!!.map(CharSequence::toString)
             assertEquals(3, lines.size)
             assertEquals(setOf(assignment, exam, original), lines.toSet())
+            // Allow the last heads-up card to return to the group before capturing SystemUI.
+            SystemClock.sleep(5000)
+            openShade()
+            try { screenshot("inbox-style-three") } finally { shell("cmd statusbar collapse") }
             remaining.contentIntent.send()
             waitText("Teacher announcements")
             click("Tasks")
@@ -204,12 +221,23 @@ class NotificationStylesTest {
             timerAction("Pause").actionIntent.send()
             timerAction("Resume").actionIntent.send()
             timerAction("Pause")
-            assignmentNotice.actions.single { it.title == "Remind Me" }.actionIntent.send()
+            shell("appops set ${context.packageName} SCHEDULE_EXACT_ALARM allow")
+            val remind = lone.notification.actions.single { it.title == "Remind Me" }.actionIntent
+            assertTrue(remind.isActivity)
+            remind.send()
+            waitText("Announcement reminder")
+            waitText(assignment)
+            assertEquals(0L, AnnouncementNotifications.scheduledAt(context, student, assignmentLink.reminderId))
+            screenshot("coursework-reminder")
+            click("Save")
+            waitText("Cancel scheduled reminder")
             awaitValue("assignment reminder scheduled") {
                 AnnouncementNotifications.scheduledAt(context, student, assignmentLink.reminderId)
                     .takeIf { it > System.currentTimeMillis() }
             }
-            AnnouncementNotifications.cancelReminder(context, student, assignmentLink.reminderId)
+            click("Cancel scheduled reminder")
+            waitText("Reminder cancelled.")
+            assertEquals(0L, AnnouncementNotifications.scheduledAt(context, student, assignmentLink.reminderId))
             assignmentNotice.contentIntent.send()
             waitText(assignment)
             waitText("Submit your annotated research outline.")
@@ -219,6 +247,47 @@ class NotificationStylesTest {
             }
         } finally {
             StudySessionService.request(context, "finish")
+            AnnouncementNotifications.cancelVisible(context)
+        }
+    }
+
+    @Test fun studentTestsReminderFromTheExpandedPanel() {
+        assumeTrue(BuildConfig.USE_FIREBASE_EMULATORS && mode == "student" &&
+            InstrumentationRegistry.getArguments().getString("standalonePanel") == "true")
+        instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        instrumentation.uiAutomation.serviceInfo = instrumentation.uiAutomation.serviceInfo.apply {
+            flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        }
+        signIn("student")
+        shell("appops set ${context.packageName} SCHEDULE_EXACT_ALARM allow")
+        AnnouncementNotifications.cancelVisible(context)
+        val work = inbox(assignment)
+        val link = CourseworkLink(teacher, work.getString("linkId")!!)
+        AnnouncementNotifications.cancelReminder(context, student, link.reminderId)
+        resetReceipt(work.id)
+        receive(work.id)
+        val notice = awaitNotice(work.id, Notification.DecoratedCustomViewStyle::class.java)
+        assertTrue(notice.actions.single { it.title == "Remind Me" }.actionIntent.isActivity)
+        try {
+            openShade()
+            fun visibleReminderAction() = findNode {
+                it.isVisibleToUser && it.text?.toString().equals("Remind Me", ignoreCase = true)
+            }
+            if (visibleReminderAction() == null) expandRow(findRow(assignment))
+            val button = awaitValue("coursework action in the expanded panel", check = ::visibleReminderAction)
+            screenshot("coursework-expanded")
+            tap(button)
+            waitText("Announcement reminder")
+            waitText(assignment)
+            screenshot("coursework-reminder")
+            click("Save")
+            waitText("Cancel scheduled reminder")
+            assertTrue(AnnouncementNotifications.scheduledAt(context, student, link.reminderId) > System.currentTimeMillis())
+            click("Cancel scheduled reminder")
+            assertEquals(0L, AnnouncementNotifications.scheduledAt(context, student, link.reminderId))
+        } finally {
+            shell("cmd statusbar collapse")
+            AnnouncementNotifications.cancelReminder(context, student, link.reminderId)
             AnnouncementNotifications.cancelVisible(context)
         }
     }
@@ -268,10 +337,10 @@ class NotificationStylesTest {
     private fun assertCourseworkLayout(notice: Notification, link: CourseworkLink, title: String, label: String, body: String) {
         val due = get(userDocument(teacher).collection("coursework").document(link.id).get(Source.SERVER)).getDate("due")!!
         val formatted = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(due)
-        assertTrue(notice.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains(formatted))
+        assertTrue(notice.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains(body))
         instrumentation.runOnMainSync {
             val layout = checkNotNull(notice.bigContentView).apply(context, FrameLayout(context))
-            assertEquals("StudyBuddy · $label", layout.findViewById<TextView>(R.id.coursework_notification_type).text.toString())
+            assertEquals(label, layout.findViewById<TextView>(R.id.coursework_notification_type).text.toString())
             assertEquals(title, layout.findViewById<TextView>(R.id.coursework_notification_title).text.toString())
             assertEquals(body, layout.findViewById<TextView>(R.id.coursework_notification_body).text.toString())
             val details = layout.findViewById<TextView>(R.id.coursework_notification_details).text.toString()

@@ -155,7 +155,9 @@ test("cloud queue against Firestore and Auth emulators with FCM transport mocked
     const linked = await seed("linked", { status: "scheduled", scheduledFor: due, targets: [second],
       linkKind: "coursework", linkId: course });
     await poll();
-    assert.equal((await inbox(second, linked).get()).get("linkId"), course);
+    const linkedNotice = await inbox(second, linked).get();
+    assert.equal(linkedNotice.get("linkId"), course);
+    assert.equal(typeof linkedNotice.get("teacherName"), "string");
 
     const requestId = crypto.randomUUID();
     const replyTo = `${second}~${future}~${requestId}`;

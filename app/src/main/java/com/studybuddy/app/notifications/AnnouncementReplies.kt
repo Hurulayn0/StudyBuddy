@@ -22,7 +22,7 @@ import java.util.Date
 import java.util.UUID
 
 @Composable
-internal fun AnnouncementReplyButton(uid: String, announcement: Announcement, onSent: () -> Unit = {}) {
+internal fun AnnouncementReplyButton(uid: String, announcement: Announcement) {
     var requestId by rememberSaveable(uid, announcement.id) { mutableStateOf<String?>(null) }
     var text by rememberSaveable(uid, announcement.id) { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
@@ -50,7 +50,6 @@ internal fun AnnouncementReplyButton(uid: String, announcement: Announcement, on
                         if (result.isSuccessful && result.result == ReplySubmission.SAVED) {
                             requestId = null
                             sent = true
-                            onSent()
                         } else {
                             val code = (result.exception as? FirebaseFirestoreException)?.code
                             error = when (code) {
@@ -76,14 +75,14 @@ private fun TeacherFollowUpButton(uid: String, reply: StudentReply, title: Strin
     var body by rememberSaveable(reply.id) { mutableStateOf("") }
     var queued by rememberSaveable(reply.id) { mutableStateOf(false) }
     var sending by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     TextButton(modifier = Modifier.testTag("follow-up-${reply.id}"), onClick = {
         id = userDocument(uid).collection("announcements").document().id
         body = ""
         queued = false
-        failed = false
+        error = null
     }) { Text("Reply to student") }
-    if (queued) Text("Reply queued for delivery.")
+    if (queued) Text("Reply queued for delivery. Push delivery has not been confirmed.")
     id?.let { request ->
         AlertDialog(
             onDismissRequest = { if (!sending) id = null },
@@ -92,21 +91,37 @@ private fun TeacherFollowUpButton(uid: String, reply: StudentReply, title: Strin
                 Column {
                     OutlinedTextField(body, { body = it.take(500) }, Modifier.fillMaxWidth(),
                         label = { Text("Message") }, enabled = !sending)
-                    if (failed) Text("Couldn't queue this reply. Check the student's access and try again.",
-                        color = MaterialTheme.colorScheme.error)
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
             confirmButton = {
                 TextButton(enabled = body.isNotBlank() && !sending, onClick = {
                     sending = true
-                    failed = false
+                    error = null
                     queueTeacherFollowUp(uid, request, reply.id, reply.studentUid, reply.announcementId, title, body.trim())
                         .addOnCompleteListener { result ->
                             sending = false
                             if (result.isSuccessful && result.result) {
                                 queued = true
                                 id = null
-                            } else failed = true
+                            } else {
+                                val failure = result.exception
+                                val code = (failure as? FirebaseFirestoreException)?.code
+                                error = when {
+                                    result.isSuccessful -> "This request already refers to another reply."
+                                    failure is FirebaseAuthRequired || code == FirebaseFirestoreException.Code.UNAUTHENTICATED ->
+                                        "Sign in with the teacher account and try again."
+                                    code == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                                        "Firestore denied the reply. Check the published reply rules and the student's access to the original announcement."
+                                    code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                                        code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED ->
+                                        "Couldn't reach Firestore. Check your connection and retry this reply."
+                                    code == FirebaseFirestoreException.Code.FAILED_PRECONDITION ->
+                                        "Firestore rejected a write requirement. Check the reply configuration."
+                                    else -> "Couldn't queue this reply. Please try again."
+                                }
+                                android.util.Log.w("StudyBuddyReply", "Follow-up queue failed: ${code?.name ?: failure?.javaClass?.simpleName ?: "MISMATCH"}")
+                            }
                         }
                 }) { Text(if (sending) "Sending…" else "Send reply") }
             },
