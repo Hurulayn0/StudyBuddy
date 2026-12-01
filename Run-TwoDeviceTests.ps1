@@ -42,17 +42,26 @@ Write-Host "Teacher: $TeacherSerial | Student: $StudentSerial"
 if($CheckDevicesOnly){Write-Host 'Device checks passed.'; exit 0}
 $serverProcess=$null
 $savedPassword=$env:STUDYBUDDY_TEST_PASSWORD
+$savedAppiumUrl=$env:APPIUM_URL
+$testMutex=[System.Threading.Mutex]::new($false,'Local\StudyBuddy.NotificationE2E')
+$ownsMutex=$false
 try{
- try{$status=Invoke-RestMethod 'http://127.0.0.1:4723/status' -TimeoutSec 3}catch{$status=$null}
- if(-not $status.value.ready){
-  $serverProcess=Start-Process -FilePath $node -ArgumentList "`"$appium`" --address 127.0.0.1 --port 4723 --log .local-tools/appium/server.log --log-level warn" -WindowStyle Hidden -PassThru
-  $ready=$false
-  for($i=0;$i -lt 30;$i++){
-   Start-Sleep -Seconds 1
-   try{if((Invoke-RestMethod 'http://127.0.0.1:4723/status' -TimeoutSec 2).value.ready){$ready=$true;break}}catch{}
-  }
-  if(-not $ready){throw 'Appium did not start. See .local-tools/appium/server.log'}
+ try{$ownsMutex=$testMutex.WaitOne(0)}catch [System.Threading.AbandonedMutexException]{$ownsMutex=$true}
+ if(-not $ownsMutex){throw 'Another StudyBuddy automatic test is running. Wait for it to finish before starting again.'}
+ # Use a fresh owned server for every run. Old sessions must never kill new instrumentation.
+ $portProbe=[System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback,0)
+ $portProbe.Start()
+ $appiumPort=$portProbe.LocalEndpoint.Port
+ $portProbe.Stop()
+ $env:APPIUM_URL="http://127.0.0.1:$appiumPort"
+ $serverLog='.local-tools/appium/server-'+(Get-Date -Format yyyyMMdd-HHmmss)+'.log'
+ $serverProcess=Start-Process -FilePath $node -ArgumentList "`"$appium`" --address 127.0.0.1 --port $appiumPort --log $serverLog --log-level warn" -WindowStyle Hidden -PassThru
+ $ready=$false
+ for($i=0;$i -lt 30;$i++){
+  Start-Sleep -Seconds 1
+  try{if((Invoke-RestMethod "$env:APPIUM_URL/status" -TimeoutSec 2).value.ready){$ready=$true;break}}catch{}
  }
+ if(-not $ready){throw "Appium did not start. See $serverLog"}
  $env:TEACHER_SERIAL=$TeacherSerial;$env:STUDENT_SERIAL=$StudentSerial
  $env:TEACHER_EMAIL=$TeacherEmail;$env:STUDENT_EMAIL=$StudentEmail
  if(-not $env:STUDYBUDDY_TEST_PASSWORD){
@@ -61,11 +70,14 @@ try{
  }
  New-Item -ItemType Directory -Force verification/e2e-reports | Out-Null
  $report='verification/e2e-reports/results-'+(Get-Date -Format yyyyMMdd-HHmmss)+'.xml'
- & $python -m pytest tests/e2e/test_two_device_e2e.py -v --tb=short "--junitxml=$report" -p no:cacheprovider
+ & $python -m pytest tests/e2e/test_two_device_e2e.py -v -s --tb=short "--junitxml=$report" -p no:cacheprovider
  $result=$LASTEXITCODE
  Write-Host "Report: $report | Screenshots: verification/e2e-*/"
 }finally{
  $env:STUDYBUDDY_TEST_PASSWORD=$savedPassword
+ $env:APPIUM_URL=$savedAppiumUrl
  if($serverProcess -and -not $serverProcess.HasExited){Stop-Process -Id $serverProcess.Id}
+ if($ownsMutex){$testMutex.ReleaseMutex()}
+ $testMutex.Dispose()
 }
 exit $result

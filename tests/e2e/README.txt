@@ -17,18 +17,21 @@ Hesaplar teacher@test.com ve student2@test.com; parola gizli istenir ve dosyaya 
 Ogrenci ogretmenin en az bir dersine kayitli olmali; iki cihazda internet olmali.
 Test sirasinda cihazlara elle dokunma. Her cihazda ayri Appium oturumu acilir.
 
-Senaryo 1: Ogretmen formundan duyuru olusturur, yalnizca hedef ogrenciyi secer,
-Send Now'a basar. Ogrenciyi arka planda tutar, Android panelinde benzersiz
-basligi bekler. Bildirime dokunup baslik ve aciklamanin dogru oldugunu kontrol eder.
-
-Senaryo 2: Yeni duyuru gonderir. Ogrenci Android bildirimindeki Reply ile
-benzersiz cevap yazar. Ogretmende Student replies icinde ayni duyurunun altinda
-ayni cevabin gorundugunu dogrular.
+Her kosuda yalnizca bir duyuru gonderilir. Database Systems / Revision Topics ve
+Mobile Programming / Class Notes sirayla kullanilir ve gercek ders kaydina baglanir.
+Her iki ders ogretmende bulunmali ve student2@test.com bu derslere atanmis olmalidir.
+Siradaki ders verification/e2e-course-rotation.json dosyasinda yerel olarak saklanir.
+Basliktaki tarih/saat eski test kayitlariyla karismasini onler; rastgele E2E metni yoktur.
+Senaryo 1: Ogretmen ders notlari duyurusunu gonderir; ogrenci Android panelinde alir.
+Bildirim acilip silinmez; ayni bildirim ikinci adim icin korunur.
+Senaryo 2: Yeni duyuru gonderilmez. Ogrenci AYNI bildirimin Direct Reply dugmesinden
+notlari aldigini belirten anlamli bir cevap yazar. Ogretmende ayni baslik altinda
+tam cevap metni gorulmeden test basarili sayilmaz.
 
 Sonuclar: verification/e2e-reports/results-*.xml (JUnit PASS/FAIL)
 Kanitlar: verification/e2e-YYYYMMDD-HHMMSS/ (PNG, UI XML ve senaryo JSON)
 Hata durumunda cihaz ekranlari da kaydedilir. Zaman asimi basari sayilmaz.
-Her kosu E2E Delivery / E2E Reply baslikli iki gercek test duyurusu olusturur.
+Her kosu bir gercek ders notlari duyurusu ve ona verilen ogrenci cevabini olusturur.
 Bu kayitlar inceleme icin korunur; baska ders, gorev veya duyurular silinmez.
 Uygulama kaynak kodu, Firebase kurallari ve Worker dagitimi degistirilmez.
 
@@ -39,4 +42,6 @@ Araclar yeni bir bilgisayarda yerel olarak kurulmalidir:
   .local-tools/appium/node_modules/.bin/appium driver install uiautomator2@10.4.1
   python -m venv .local-tools/e2e-python
   .local-tools/e2e-python/Scripts/python -m pip install -r tests/e2e/requirements.txt
-Run-TwoDeviceTests.ps1 sunucuyu gerekirse yerel 127.0.0.1:4723'te baslatir.
+Run-TwoDeviceTests.ps1 her kosu icin yeni bir yerel Appium sunucusu acar ve sonunda kapatir.
+Ayni anda iki kosu baslatilamaz. Giris alanlari yeniden bulunur ve yazilan degerler dogrulanir.
+Direct Reply ve Send dugmeleri yalnizca yeni test duyurusunun karti icinden secilir.
