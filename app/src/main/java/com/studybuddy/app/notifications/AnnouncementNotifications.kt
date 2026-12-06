@@ -234,12 +234,14 @@ internal object AnnouncementNotifications {
         val manager = context.getSystemService(NotificationManager::class.java)
         val tag = "${if (push) PUSH else REMINDER}:$uid:$id"
         val description = item?.body?.take(500) ?: "Tap to open the announcement."
+        val task = item?.courseworkLink()
         val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification_book)
             .setContentTitle(item?.title ?: if (push) "New teacher announcement" else "Announcement reminder")
             .setContentText(description)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setContentIntent(openIntent(context, uid, openId)).setAutoCancel(true).setOnlyAlertOnce(push)
+            // Keep Reply available after the student reads a teacher announcement.
+            .setContentIntent(openIntent(context, uid, openId)).setAutoCancel(!push || task != null).setOnlyAlertOnce(push)
         if (push) {
             builder.setCategory(Notification.CATEGORY_MESSAGE)
             val image = item?.imageJpeg?.let(::decodeAnnouncementImage)
@@ -247,7 +249,6 @@ internal object AnnouncementNotifications {
                 else NotificationCompat.BigPictureStyle().bigPicture(image).setSummaryText(description))
             if (coursework != null) builder.setCourseworkStyle(context, coursework)
             builder.addAction(academicAction(context, ACADEMIC_REPLY, "Reply", uid, id))
-            val task = item?.courseworkLink()
             if (item != null) {
                 builder.addExtras(Bundle().apply {
                     putString(StudentNotificationGroup.CHILD, uid)

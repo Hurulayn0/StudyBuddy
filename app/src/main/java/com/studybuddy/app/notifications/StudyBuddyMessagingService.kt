@@ -2,6 +2,7 @@ package com.studybuddy.app.notifications
 
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import com.studybuddy.app.BuildConfig
 
 class StudyBuddyMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
@@ -9,11 +10,14 @@ class StudyBuddyMessagingService : FirebaseMessagingService() {
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
-        if (com.studybuddy.app.BuildConfig.USE_FIREBASE_EMULATORS) return
-        if (com.studybuddy.app.BuildConfig.DEBUG) {
-            android.util.Log.i("StudyBuddyFCM", "received messageId=${message.messageId}")
+        if (BuildConfig.USE_FIREBASE_EMULATORS) return
+        val data = message.data
+        val inboxId = data["announcementId"]
+        if (BuildConfig.DEBUG && data["type"] == "teacher_announcement" &&
+            inboxId != null && inboxId.matches(Regex("[A-Za-z0-9_-]{1,160}"))) {
+            android.util.Log.i("StudyBuddyFCM", "received messageId=${message.messageId} announcementId=$inboxId")
         }
-        receiveTeacherAnnouncement(this, message.data)
+        receiveTeacherAnnouncement(this, data)
     }
 }
 

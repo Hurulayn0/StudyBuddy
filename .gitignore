@@ -55,13 +55,19 @@ Desktop.ini
 *.jks
 *.keystore
 *.p12
+*.pfx
 *.pem
 *.key
+*.cer
+*.crt
+*.cert
+*.der
 
 # Environment and private configuration
 .env
 .env.*
 *.env
+*.dpapi
 
 # Firebase Admin SDK credentials
 *serviceAccountKey*.json
@@ -90,7 +96,7 @@ crashlytics-build.properties
 # Temporary live test credentials (never commit)
 /verification/private/
 
-# Local emulator display tools
+# Local test tools, device pairing and credentials
 /.local-tools/
 
 # Local manual-test files
