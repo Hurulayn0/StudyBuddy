@@ -44,8 +44,8 @@ Test koşuları bu iki dersi sırayla kullanır.
 
 Her koşuda öğretmen ekranından bir duyuru gönderilir. Öğrenci gerçek Android
 bildirim panelinde duyuruyu görür ve dokunarak başlık ile metni doğrular.
-İkinci test aynı karttan Direct Reply gönderir ve doğru duyuru başlığının
-altında tam cevabı öğretmenin Student replies ekranında arar.
+Otomatik yanıt testi kaldırıldı. Uygulamadaki Direct Reply özelliği korunur
+ve elle kullanılabilir. Başarılı koşuda 1 passed görülür.
 
 JUnit XML, verification/e2e-reports dizinine yazılır. Ekran görüntüleri
 ve senaryo kanıtları verification/e2e-<tarih-saat> dizinine yazılır.

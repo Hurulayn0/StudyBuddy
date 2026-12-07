@@ -12,7 +12,7 @@ powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0Run-TwoDev
 set "testResult=%ERRORLEVEL%"
 echo.
 if "%testResult%"=="0" (
- if "%~1"=="" echo BASARILI - Iki otomatik test tamamlandi.
+ if "%~1"=="" echo BASARILI - Bildirim gonderme ve alma testi tamamlandi.
 ) else (
  echo TEST TAMAMLANAMADI - Yukaridaki hata mesajini kontrol edin.
 )

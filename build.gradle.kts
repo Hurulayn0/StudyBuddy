@@ -8,7 +8,7 @@ plugins {
 // Interactive two-device Appium tests; the window accepts the password and keeps results visible.
 tasks.register<Exec>("notificationE2E") {
     group = "verification"
-    description = "Open the two-device notification and Direct Reply tests"
+    description = "Open the two-device notification delivery test"
     workingDir(rootDir)
     val launcher = rootDir.resolve("Otomatik-Testi-Baslat.cmd").absolutePath.replace("'", "''")
     val projectFolder = rootDir.absolutePath.replace("'", "''")

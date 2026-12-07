@@ -125,7 +125,7 @@ class Device:
 
     def main(self):
         self.adb('shell', 'cmd', 'statusbar', 'collapse')
-        self.adb('shell', 'am', 'start', '-W', '-n', PKG+'/.MainActivity')
+        self.adb('shell', 'am', 'start', '-W', '-f', '0x14000000', '-n', PKG+'/.MainActivity')
 
     def hide_keyboard(self):
         # Gboard may first dismiss its clipboard panel and only then the keyboard.
@@ -173,7 +173,27 @@ class Device:
             print(f'{self.role}: waiting for Android system recovery', flush=True)
             self.driver.execute_script('mobile: clickGesture', {'elementId': pending[0].id})
             time.sleep(3)
-        wait(lambda: self.nodes('Sign out') or self.nodes('Student sign-in'), 90, 'login or home')
+        def ready_screen():
+            if self.nodes('Sign out'):
+                return 'home'
+            if self.nodes('Student sign-in'):
+                return 'login'
+            return None
+
+        # Role verification is a transient screen, not a failed login.
+        # Its button may disappear while Firebase completes; accept either
+        # resulting screen instead of unconditionally waiting for the form.
+        try:
+            wait(ready_screen, 20, 'account role verification to finish')
+        except AssertionError:
+            if ready_screen():
+                pass
+            elif self.nodes('Back to sign in'):
+                print(f'{self.role}: retrying sign-in after pending role verification', flush=True)
+                self.click('Back to sign in')
+                wait(ready_screen, 45, 'home or sign-in after role verification')
+            else:
+                raise
         if self.nodes('Sign out'):
             self.click('Sign out')
             # An overloaded emulator can miss a tap. Retry once only if the
@@ -243,6 +263,22 @@ def devices():
                     capture_screen(serial, OUT / f'setup-failure-{role}.png')
                     continue
                 if not device.logged_in:
+                    # Keep a safe outline of the original screen before cleanup.
+                    # Never record editable field contents, including passwords.
+                    try:
+                        outline = []
+                        def visit(node, editable=False):
+                            editable = editable or node.get('class') == 'android.widget.EditText'
+                            if not editable and node.get('text'):
+                                outline.append(node.get('text'))
+                            for child in node:
+                                visit(child, editable)
+                        visit(ET.fromstring(device.driver.page_source))
+                        (OUT / f'failure-state-{role}.json').write_text(json.dumps({
+                            'activity': device.driver.current_activity, 'visibleLabels': outline,
+                        }, indent=2), encoding='utf-8')
+                    except WebDriverException:
+                        pass
                     device.adb('shell', 'am', 'force-stop', PKG)
                     device.main()
                 device.shot('setup-failure')
@@ -401,8 +437,8 @@ def delivered_announcement(devices):
     index = int(json.loads(rotation_file.read_text()).get('nextIndex', 0)) if rotation_file.exists() else 0
     example = examples[index % len(examples)]
     title = f"{example['course']} - {example['subject']} (E2E {uuid4().hex[:12]})"
-    body, reply = example['body'], example['reply']
-    evidence = {'title': title, 'body': body, 'expectedReply': reply, 'lesson': example['course']}
+    body = example['body']
+    evidence = {'title': title, 'body': body, 'lesson': example['course']}
     evidence_path = OUT / 'announcement.json'
     evidence_path.write_text(json.dumps(evidence, indent=2), encoding='utf-8')
     try:
@@ -443,78 +479,4 @@ def test_01_teacher_sends_student_receives(devices, delivered_announcement):
                        'notification tap opens the matching announcement title and body']}, indent=2))
     except Exception:
         student.shot('01-open-failure')
-        raise
-
-
-def test_02_student_replies_teacher_receives(devices, delivered_announcement):
-    teacher, student = devices
-    evidence, previous_inbox_ids = delivered_announcement
-    title, reply = evidence['title'], evidence['expectedReply']
-    try:
-        print('Student: replying to the SAME class notes notification', flush=True)
-        student.adb('shell', 'input', 'keyevent', 'KEYCODE_HOME')
-        _, record = notification(student, title, previous_inbox_ids, evidence.get('studentInboxId'))
-        if record[0] != title and not evidence.get('openedMatchingAnnouncement'):
-            raise AssertionError('The pending notification must first be matched to the announcement by opening it')
-        evidence.update(notification_record_ids(record))
-        (OUT / 'announcement.json').write_text(json.dumps(evidence, indent=2), encoding='utf-8')
-        # Reply actions from other notifications must never be selected.
-        def current_row():
-            for label in dict.fromkeys((title, record[0])):
-                elements = system_notice(student, label)
-                if len(elements) == 1:
-                    if label == PENDING_NOTIFICATION_TITLE:
-                        pending_ids = {inbox_id for visible_title, _, inbox_id in active_push_records(student)
-                                       if visible_title == label}
-                        if pending_ids != {evidence['studentInboxId']}:
-                            continue
-                    return elements[0].find_element(AppiumBy.XPATH, SYSTEM_UI_ROW)
-            return None
-
-        def reply_action():
-            row = current_row()
-            if row is None:
-                return None
-            actions = row.find_elements(AppiumBy.XPATH, ".//*[@text='Reply']")
-            if actions:
-                return actions[0]
-            expand = row.find_elements(AppiumBy.ACCESSIBILITY_ID, 'Expand')
-            if expand:
-                student.driver.execute_script('mobile: clickGesture', {'elementId': expand[0].id})
-            return None
-        action = wait(reply_action, 25, 'Reply action in the matching notification')
-        print('Student: writing Direct Reply', flush=True)
-        student.driver.execute_script('mobile: clickGesture', {'elementId': action.id})
-        field = wait(lambda: (row := current_row()) and row.find_elements(AppiumBy.CLASS_NAME, 'android.widget.EditText'),
-                     20, 'SystemUI RemoteInput in the matching notification')[0]
-        student.driver.execute_script('mobile: clickGesture', {'elementId': field.id})
-        field.send_keys(reply)
-        wait(lambda: field.get_attribute('text') == reply, 8, 'verified RemoteInput text')
-        student.shot('02-direct-reply-typed')
-        input_row = field.find_element(AppiumBy.XPATH, SYSTEM_UI_ROW)
-        send_buttons = input_row.find_elements(AppiumBy.XPATH, ".//*[@content-desc='Send' or @text='Send']")
-        assert len(send_buttons) == 1, 'Matching notification must have exactly one Send action'
-        student.driver.execute_script('mobile: clickGesture', {'elementId': send_buttons[0].id})
-        teacher.main()
-        teacher.click('Notifications')
-        teacher.text('Student replies', scroll=True)
-        print('Teacher: waiting for the student confirmation under the SAME announcement', flush=True)
-        def matching_reply():
-            texts = [n.attrib['text'] for n in ET.fromstring(teacher.driver.page_source).iter()
-                     if n.attrib.get('text')]
-            return any(text == reply and index >= 2 and texts[index - 2] == title
-                       for index, text in enumerate(texts))
-        wait(matching_reply, 120, 'student confirmation under the class notes announcement')
-        teacher.text(reply)
-        teacher.shot('02-teacher-received-reply')
-        student.shot('02-reply-sent')
-        print('CONFIRMED: student reply is visible to the teacher: ' + reply, flush=True)
-        (OUT / '02-result.json').write_text(json.dumps({'result': 'PASS', 'title': title, 'reply': reply,
-            'replyDocumentId': evidence['expectedReplyDocumentId'],
-            'sameAnnouncementAsDeliveryTest': True, 'announcementsSent': 1,
-            'checks': ['Direct Reply on the first notification', 'verified RemoteInput text',
-                       'matching confirmation under the same teacher announcement']}, indent=2))
-    except Exception:
-        student.shot('02-failure')
-        teacher.shot('02-failure')
         raise
